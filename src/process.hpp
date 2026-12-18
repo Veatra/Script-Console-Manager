@@ -113,9 +113,12 @@ struct Run {
     void requestStop() {
         if (!cfg.stop.empty())
             send(utf8(cfg.stop) + (cfg.mode == Keys ? "" : "\n"));
-        else if (cfg.mode == Keys || cfg.mode == Lines)
+        else if (cfg.mode == Keys || cfg.mode == Lines) {
             SetEvent(interrupt);
-        else
+            // Wake a line-oriented input() that is blocked in ReadFile.
+            if (cfg.mode == Lines)
+                send("", true);
+        } else
             send("", true);
     }
     void waitLoop() {

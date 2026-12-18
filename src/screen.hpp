@@ -89,11 +89,13 @@ class Screen {
             auto &row = lines.back();
             if (a == 2) {
                 cells -= row.size();
-                row.clear();
+                Line{}.swap(row);
                 column = 0;
             } else if (a == 0 && column < row.size()) {
                 cells -= row.size() - column;
                 row.resize(column);
+                if (row.capacity() > column * 4 + 128)
+                    row.shrink_to_fit();
             } else if (a == 1)
                 std::fill_n(row.begin(), std::min(column + 1, row.size()), Cell{});
         }

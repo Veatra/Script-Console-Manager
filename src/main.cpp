@@ -30,7 +30,7 @@ void layout() {
     GetClientRect(mainWindow, &r);
     int width = r.right, height = r.bottom, n = int(slots.size());
     int available = width - 188;
-    int cols = std::max(2, available / 136);
+    int cols = std::max(2, available / 106);
     perPage = cols * 2;
     pageFirst = active < 0 ? 0 : active / perPage * perPage;
     int count = std::min(n - pageFirst, perPage);
@@ -222,7 +222,7 @@ void service() {
             s.deadline = 0;
             s.state = L"Exited  /  code " + to_wstring(code);
             bool again = s.relaunch;
-            if (!s.stopping && code && profiles[i].restart && !closing) {
+            if (!s.stopping && code && s.run->cfg.restart && !closing) {
                 if (now - s.since > 60000)
                     s.failures = 0;
                 auto delay = retryDelay(++s.failures);
@@ -234,7 +234,7 @@ void service() {
             }
             s.stopping = s.relaunch = false;
             if (again && !closing)
-                launch(i, false);
+                launch(i);
             if (i == active)
                 render();
             InvalidateRect(item(Tab + i), nullptr, FALSE);
@@ -352,11 +352,8 @@ void action(int id) {
         sendLine();
     if (id == Prev || id == Next) {
         int size = int(slots.size());
-        choose(id == Next  ? (pageFirst + perPage) % size == 0 || pageFirst + perPage >= size
-                                 ? 0
-                                 : pageFirst + perPage
-               : pageFirst ? pageFirst - 1
-                           : size - 1);
+        int next = pageFirst + perPage;
+        choose(id == Next ? (next >= size ? 0 : next) : (pageFirst ? pageFirst - 1 : size - 1));
         return;
     }
     focusTab();
@@ -431,6 +428,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         if (output) {
             if (a != SIZE_MINIMIZED) {
                 layout();
+                changes();
                 if (auto s = selected())
                     s->unread = false;
                 status();
@@ -444,7 +442,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             action(LOWORD(a));
         return 0;
     case OUTPUT:
-        if (!renderPending) {
+        if (!IsIconic(w) && !renderPending) {
             renderPending = true;
             SetTimer(w, 1, 65, nullptr);
         }
@@ -548,6 +546,20 @@ int app(HINSTANCE instance) {
                       L"repair the file. No scripts started.");
         return 1;
     }
+    // Keep an unclean-exit marker, never script output. The session mutex
+    // excludes duplicate launches while a healthy manager is still running.
+    auto marker = settingsPath().parent_path() / L"session.lock";
+    std::error_code ec;
+    fs::create_directories(marker.parent_path(), ec);
+    Handle session;
+    session.reset(CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr));
+    DWORD markerError = GetLastError();
+    if (session.h == INVALID_HANDLE_VALUE) {
+        warn(nullptr, L"Cannot create session marker. Check permissions in Local AppData.");
+        return 1;
+    }
+    bool safeStart = markerError == ERROR_ALREADY_EXISTS;
     LoadLibraryW(L"Msftedit.dll");
     back = CreateSolidBrush(bg);
     editor = CreateSolidBrush(field);
@@ -573,9 +585,12 @@ int app(HINSTANCE instance) {
                            1060, 670, nullptr, nullptr, instance, nullptr);
     if (!w)
         return 1;
-    ShowWindow(w, minimized ? SW_SHOWMINNOACTIVE : SW_SHOW);
+    ShowWindow(w, minimized && !safeStart ? SW_SHOWMINNOACTIVE : SW_SHOW);
+    if (safeStart)
+        warn(w, L"The last session ended unexpectedly. Autostart was skipped. Check for surviving "
+                L"scripts before starting replacements.");
     for (int i = 0; i < int(profiles.size()); i++)
-        if (profiles[i].autostart)
+        if (!safeStart && profiles[i].autostart)
             launch(i);
     if (!minimized)
         focusTab();
@@ -587,6 +602,8 @@ int app(HINSTANCE instance) {
         DispatchMessageW(&msg);
     }
     slots.clear();
+    session.reset();
+    DeleteFileW(marker.c_str());
     return 0;
 }
 } // namespace svm

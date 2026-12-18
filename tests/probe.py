@@ -4,6 +4,14 @@ import sys
 import time
 
 print("Unicode ─── ✓ äöü", "\033[38;5;208mOrange\033[0m", "\033[38;2;106;221;189mMint\033[0m")
+if "retry" in sys.argv:
+    from pathlib import Path
+    marker = Path(__file__).with_name("retried.tmp")
+    if not marker.exists():
+        marker.touch()
+        sys.exit(7)
+    marker.unlink()
+    print("RECOVERED")
 if "fail" in sys.argv:
     sys.exit(7)
 if "flood" in sys.argv:

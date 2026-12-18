@@ -30,6 +30,9 @@ jobs:
           } finally {
             if (!$p.HasExited) { $p.Kill() }
           }
+      - name: Exercise 15 desktop profiles
+        timeout-minutes: 2
+        run: python tests/desktop.py
       - uses: actions/upload-artifact@v4
         with:
           name: ScriptViewManager-x64
