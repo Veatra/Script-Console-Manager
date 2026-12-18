@@ -1,0 +1,38 @@
+name: Build and test Windows
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and exercise child processes
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64
+          call build.cmd test
+      - name: Check window creation
+        shell: pwsh
+        run: |
+          $p = Start-Process .\build\ScriptViewManager.exe -PassThru
+          try {
+            if (!$p.WaitForInputIdle(15000)) { throw "Window timed out" }
+            $p.Refresh()
+            if (!$p.MainWindowHandle) { throw "No main window" }
+            if (!$p.CloseMainWindow() -or !$p.WaitForExit(10000)) { throw "Close failed" }
+          } finally {
+            if (!$p.HasExited) { $p.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScriptViewManager-x64
+          path: |
+            build/ScriptViewManager.exe
+            build/bridge.py

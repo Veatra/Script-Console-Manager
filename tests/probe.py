@@ -1,0 +1,33 @@
+"""probe.py 1.0.0 | Local input, display and failure probe, no network."""
+import os
+import sys
+import time
+
+print("Unicode ─── ✓ äöü", "\033[38;5;208mOrange\033[0m", "\033[38;2;106;221;189mMint\033[0m")
+if "fail" in sys.argv:
+    sys.exit(7)
+if "flood" in sys.argv:
+    for i in range(25000):
+        print(f"Line {i} " + "x" * 150)
+if "keys" in sys.argv:
+    import msvcrt
+    print("Press M, H or Q.")
+    while True:
+        if msvcrt.kbhit():
+            key = msvcrt.getch()
+            os.system("cls")
+            print("KEY", key.hex(), flush=True)
+            if key.lower() == b"q":
+                break
+        time.sleep(0.03)
+else:
+    try:
+        for text in sys.stdin:
+            print("ECHO", text.strip(), flush=True)
+            if text.strip() == "quit":
+                break
+            if text.strip() == "wait":
+                while True:
+                    time.sleep(0.05)
+    except KeyboardInterrupt:
+        print("INTERRUPTED")
