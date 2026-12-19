@@ -54,6 +54,30 @@ def line(message):
     click(108)
 
 
+def snapshot(hwnd, name):
+    # Only capture the synthetic application's own client, never the desktop.
+    import struct
+    gdi = c.WinDLL("gdi32")
+    hwnd = w.HWND(hwnd)
+    r = w.RECT()
+    user.GetClientRect(hwnd, c.byref(r))
+    width, height = r.right, r.bottom
+    user.GetDC.restype = gdi.CreateCompatibleDC.restype = gdi.CreateCompatibleBitmap.restype = gdi.SelectObject.restype = c.c_void_p
+    dc = w.HDC(user.GetDC(hwnd))
+    mem = w.HDC(gdi.CreateCompatibleDC(dc))
+    bmp = w.HBITMAP(gdi.CreateCompatibleBitmap(dc, width, height))
+    old = c.c_void_p(gdi.SelectObject(mem, bmp))
+    user.PrintWindow(hwnd, mem, 1)
+    gdi.SelectObject(mem, old)
+    data = c.create_string_buffer(width * height * 4)
+    header = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 32, 0, len(data), 0, 0, 0, 0)
+    assert gdi.GetDIBits(mem, bmp, 0, height, data, header, 0)
+    Path(name + ".bmp").write_bytes(struct.pack("<2sIII", b"BM", 54 + len(data), 0, 54) + header + data.raw)
+    gdi.DeleteObject(bmp)
+    gdi.DeleteDC(mem)
+    user.ReleaseDC(hwnd, dc)
+
+
 def sample():
     values = subprocess.check_output(
         ["powershell.exe", "-NoProfile", "-Command",
@@ -76,7 +100,7 @@ app = subprocess.Popen([r"build\ScriptViewManager.exe"])
 try:
     wait(lambda: user.FindWindowW("SVM.Main", None), "window")
     window = user.FindWindowW("SVM.Main", None)
-    wait(lambda: "Orange" in text(120), "autostart and RichEdit")
+    wait(lambda: "Orange" in text(120), "autostart and ANSI view")
     assert "äöü" in text(120)
     line("hello")
     wait(lambda: "ECHO hello" in text(120), "line input")
@@ -92,6 +116,11 @@ try:
     assert "Line 100 " not in text(120)
     click(500)
     assert "ECHO hello" in text(120) and "KEY 68" not in text(120)
+    assert "Private" in text(112) and "PID " not in text(112), text(112)
+    click(105)
+    settings = user.FindWindowW("SVM.Settings", None)
+    send(settings, 273, 244, 0)
+    send(settings, 273, 1, 0)
     before = text(112).split("PID ")[1].split()[0]
     click(102)
     wait(lambda: "PID " in text(112) and f"PID {before} " not in text(112)
@@ -101,6 +130,35 @@ try:
     settings = user.FindWindowW("SVM.Settings", None)
     send(settings, 273, 1, 0)
     wait(lambda: not user.FindWindowW("SVM.Settings", None), "save settings")
+    for width, height in [(650, 605), (1200, 710), (1060, 670)]:
+        user.MoveWindow(w.HWND(window), 0, 0, width, height, True)
+        rects = []
+        for number in [120, 121, 108, 112]:
+            r = w.RECT()
+            assert user.GetWindowRect(w.HWND(control(number)), c.byref(r))
+            rects.append(r)
+        pane, entry, button, status = rects
+        assert pane.bottom < entry.top == button.top and entry.right < button.left
+        assert status.right < entry.left and button.right < width
+    snapshot(window, "manager")
+    click(113)
+    settings = user.FindWindowW("SVM.Settings", None)
+    assert settings and not user.IsWindowVisible(w.HWND(user.GetDlgItem(settings, 207)))
+    send(settings, 273, 224, 0)
+    assert user.IsWindowVisible(w.HWND(user.GetDlgItem(settings, 207)))
+    snapshot(settings, "profile")
+    send(settings, 273, 404, 0)
+    send(settings, 273, 1, 0)
+    assert "f6a26b" in config.read_text(encoding="utf-8")
+    click(105)
+    settings = user.FindWindowW("SVM.Settings", None)
+    snapshot(settings, "preferences")
+    send(settings, 273, 2, 0)
+    click(106)
+    settings = user.FindWindowW("SVM.Settings", None)
+    for k in (230, 231):
+        assert user.GetWindowLongPtrW(w.HWND(user.GetDlgItem(settings, k)), -21)
+    send(settings, 273, 2, 0)
     user.ShowWindow(w.HWND(window), 6)
     time.sleep(1)
     start = time.monotonic()

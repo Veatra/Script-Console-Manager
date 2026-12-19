@@ -1,4 +1,4 @@
-"""bridge.py 1.0.0 | Optional Windows console adapter for Script View Manager.
+"""bridge.py 1.1.0 | Optional Windows console adapter for Script View Manager.
 
 Run only as a child of the manager. The inherited event is a cooperative
 shutdown request. Keyboard mode is for scripts using msvcrt rather than
@@ -58,6 +58,12 @@ def enable_display():
 
     os.system = display_command
     sys.stdout.isatty = lambda: True
+    sys.stderr.isatty = lambda: True
+    os.environ.setdefault("TERM", "xterm-256color")
+    os.environ.setdefault("COLORTERM", "truecolor")
+    # Prefer the script environment. The portable ZIP includes the real
+    # Colorama package for scripts that disable color on legacy Windows.
+    sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
     # Prevent Colorama from stripping escapes when the sink is a pipe.
     try:
         import colorama
@@ -72,7 +78,7 @@ def enable_display():
 
 
 def main():
-    _, event, mode, dashboard, path, *args = sys.argv
+    _, event, mode, ansi, path, *args = sys.argv
     path = os.path.abspath(path)
     sys.argv = [path, *args]
     sys.path.insert(0, os.path.dirname(path))
@@ -80,7 +86,7 @@ def main():
     threading.Thread(target=wait_for_stop, args=(int(event),), daemon=True).start()
     if mode == "keys":
         enable_keys()
-    if dashboard == "1" or mode == "keys":
+    if ansi == "1":
         enable_display()
     runpy.run_path(path, run_name="__main__")
 

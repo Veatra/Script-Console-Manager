@@ -1,7 +1,7 @@
-// Script View Manager 1.0.0 | Dark, tabbed Win32 viewer for independent processes.
+// Script View Manager 1.1.0 | Dark, tabbed Win32 viewer for independent processes.
 // Only the UI thread changes slots. Worker messages carry no pointers so stale
 // notifications are harmless when a profile is removed or restarted.
-#include "ui.hpp"
+#include "view.hpp"
 namespace svm {
 struct Slot {
     std::unique_ptr<Run> run;
@@ -14,7 +14,8 @@ vector<Slot> slots;
 bool closing = false, paused = false, renderPending = false;
 int perPage = 1, pageFirst = 0;
 constexpr int Start = 100, Stop = 101, Restart = 102, Pause = 103, Clear = 104, Settings = 105,
-              Add = 106, Find = 107, Send = 108, Prev = 110, Next = 111, Status = 112, Tab = 500;
+              Add = 106, Find = 107, Send = 108, Prev = 110, Next = 111, Status = 112,
+              EditProfile = 113, Earlier = 114, CopyAll = 115, Latest = 116, Tab = 500;
 HWND item(int id) { return GetDlgItem(mainWindow, id); }
 Slot *selected() { return active >= 0 ? &slots[active] : nullptr; }
 bool running(int i) { return slots[i].live || slots[i].retry; }
@@ -29,18 +30,20 @@ void layout() {
     RECT r;
     GetClientRect(mainWindow, &r);
     int width = r.right, height = r.bottom, n = int(slots.size());
-    int available = width - 188;
-    int cols = std::max(2, available / 106);
-    perPage = cols * 2;
+    bool line = selected() && selected()->live && selected()->run->cfg.input &&
+                selected()->run->cfg.mode != Keys && prefs.showInput;
+    int available = std::max(100, width - 100 - 106 - 44);
+    int cols = std::max(2, available / 97);
+    perPage = cols * prefs.rows;
     pageFirst = active < 0 ? 0 : active / perPage * perPage;
     int count = std::min(n - pageFirst, perPage);
-    int rows = count > cols ? 2 : 1, top = 18 + rows * 39;
+    int rows = count > cols ? 2 : 1, top = 9 + rows * 29;
     for (int k = 0; k < 64; k++) {
         HWND b = item(Tab + k);
         if (k >= pageFirst && k < pageFirst + count) {
             int i = k - pageFirst;
             int w = std::min(201, available / std::max(1, std::min(cols, count)));
-            position(b, 174 + (i % cols) * w, 12 + (i / cols) * 39, w - 4, 34);
+            position(b, 96 + (i % cols) * w, 4 + (i / cols) * 29, w - 3, 26);
             setText(b, profiles[k].name);
             ShowWindow(b, SW_SHOWNA);
         } else
@@ -48,21 +51,27 @@ void layout() {
     }
     ShowWindow(item(Prev), n > perPage ? SW_SHOWNA : SW_HIDE);
     ShowWindow(item(Next), n > perPage ? SW_SHOWNA : SW_HIDE);
-    position(output, 174, top, width - 188, height - top - 94);
-    position(input, 174, height - 82, width - 277, 28);
-    position(item(Send), width - 95, height - 82, 81, 28);
-    position(item(Status), 174, height - 45, width - 188, 28);
-    position(item(Settings), 14, height - 53, 144, 36);
-    InvalidateRect(mainWindow, nullptr, TRUE);
+    position(output, 96, top, width - 101, height - top - (line ? 39 : 5));
+    position(input, 96, height - 34, width - 174, 28);
+    position(item(Send), width - 73, height - 34, 68, 28);
+    ShowWindow(input, line ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(item(Send), line ? SW_SHOWNA : SW_HIDE);
+    position(item(Status), 5, height - 198, 85, 155);
+    position(item(Settings), 5, height - 37, 85, 31);
+    for (int id = 122; id <= 124; id++)
+        position(item(id), width - (125 - id) * 34, 0, 34, 30);
+    RedrawWindow(mainWindow, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 void focusTab() {
     auto s = selected();
-    SetFocus(s && s->live && s->run->cfg.input && s->run->cfg.mode != Keys ? input : output);
+    SetFocus(s && IsWindowVisible(input) && IsWindowEnabled(input) ? input : output);
 }
 void status() {
     auto s = selected();
     bool live = s && s->live;
-    bool line = live && s->run->cfg.input && s->run->cfg.mode != Keys && !s->stopping;
+    bool line =
+        prefs.showInput && live && s->run->cfg.input && s->run->cfg.mode != Keys && !s->stopping;
+    EnableWindow(item(EditProfile), s && !closing);
     EnableWindow(input, line);
     EnableWindow(item(Send), line);
     EnableWindow(item(Start), s && !live && !closing);
@@ -73,47 +82,57 @@ void status() {
     setText(item(Stop), s && s->stopping ? L"Force stop"
                         : s && s->retry  ? L"Cancel retry"
                                          : L"Stop");
-    setText(item(Pause), paused ? L"Resume view" : L"Pause view");
-    wstring lineText = s ? s->state : L"No scripts configured";
+    setText(item(Pause), paused ? L"Resume" : L"Pause");
+    wstring lineText = s ? s->state : L"Ready";
     if (live) {
         auto &r = *s->run;
-        lineText += L"   /   PID " + to_wstring(r.pid);
-        PROCESS_MEMORY_COUNTERS_EX pm{};
-        if (GetProcessMemoryInfo(r.process, (PROCESS_MEMORY_COUNTERS *)&pm, sizeof(pm)))
-            lineText += L"   /   " + to_wstring(pm.WorkingSetSize >> 20) + L" MiB working set";
-        lineText += !r.cfg.input         ? L"   /   Read only"
-                    : r.cfg.mode == Keys ? L"   /   Hotkeys active in output"
-                                         : L"   /   Line input";
+        if (prefs.showPid)
+            lineText += L"\nPID " + to_wstring(r.pid);
+        if (!IsIconic(mainWindow)) {
+            PROCESS_MEMORY_COUNTERS_EX pm{};
+            if ((prefs.privateBytes || prefs.working) &&
+                GetProcessMemoryInfo(r.process, (PROCESS_MEMORY_COUNTERS *)&pm, sizeof(pm))) {
+                auto stat = [](SIZE_T bytes) {
+                    wchar_t buf[48];
+                    swprintf_s(buf, 48, L"%.1f MiB", double(bytes) / 1048576);
+                    return wstring(buf);
+                };
+                if (prefs.privateBytes)
+                    lineText += L"\nPrivate\n" + stat(pm.PrivateUsage);
+                if (prefs.working)
+                    lineText += L"\nResident\n" + stat(pm.WorkingSetSize);
+            }
+            if (prefs.uptime) {
+                auto sec = (GetTickCount64() - s->since) / 1000;
+                wchar_t t[40];
+                swprintf_s(t, 40, L"\n%llu:%02llu:%02llu", sec / 3600, sec / 60 % 60, sec % 60);
+                lineText += t;
+            }
+            if (prefs.mode)
+                lineText += !r.cfg.input         ? L"\nRead only"
+                            : r.cfg.mode == Keys ? L"\nHotkeys"
+                                                 : L"\nLine input";
+        }
     }
     if (paused)
-        lineText += L"   /   View paused";
-    setText(item(Status), lineText);
-    if (live && !IsIconic(mainWindow))
-        SetTimer(mainWindow, 3, 5000, nullptr);
+        lineText += L"\nPaused";
+    if (value(item(Status)) != lineText) {
+        SetWindowTextW(item(Status), lineText.c_str());
+        InvalidateRect(item(Status), nullptr, TRUE);
+    }
+    if (live && !IsIconic(mainWindow) && (prefs.privateBytes || prefs.working || prefs.uptime))
+        SetTimer(mainWindow, 3, prefs.sample * 1000, nullptr);
     else
         KillTimer(mainWindow, 3);
-}
-struct Stream {
-    const char *ptr;
-    size_t left;
-};
-DWORD CALLBACK streamIn(DWORD_PTR cookie, LPBYTE dest, LONG len, LONG *got) {
-    auto &c = *reinterpret_cast<Stream *>(cookie);
-    *got = LONG(std::min<size_t>(c.left, len));
-    memcpy(dest, c.ptr, *got);
-    c.ptr += *got;
-    c.left -= *got;
-    return 0;
 }
 void render() {
     if (IsIconic(mainWindow) || paused)
         return;
     auto s = selected();
     if (!s || !s->run) {
-        SetWindowTextW(output,
-                       s ? s->state.c_str()
-                         : L"Select Add script to create your first tab.\r\n\r\nChoose a Python "
-                           L"file and enable Start with manager to run it on launch.");
+        view.message(s ? s->state
+                       : L"Add a script to get started.\n\nChoose a script and interpreter, save "
+                         L"the profile, then press Start.");
         return;
     }
     auto &run = *s->run;
@@ -122,21 +141,15 @@ void render() {
         std::lock_guard<std::mutex> guard(run.lock);
         lines = run.screen.lines;
     }
-    auto data = rich(lines, run.cfg.points, run.cfg.highlight);
-    Stream stream{data.data(), data.size()};
-    EDITSTREAM es{};
-    es.dwCookie = (DWORD_PTR)&stream;
-    es.pfnCallback = streamIn;
-    SendMessageW(output, WM_SETREDRAW, FALSE, 0);
-    SendMessageW(output, EM_STREAMIN, SF_RTF, (LPARAM)&es);
-    SendMessageW(output, EM_SETSEL, run.cfg.dashboard ? 0 : -1, run.cfg.dashboard ? 0 : -1);
-    SendMessageW(output, WM_VSCROLL, run.cfg.dashboard ? SB_TOP : SB_BOTTOM, 0);
-    SendMessageW(output, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(output, nullptr, TRUE);
+    if (run.cfg.dashboard)
+        view.top = 0;
+    view.show(std::move(lines), run.cfg.points, run.cfg.highlight,
+              !run.cfg.dashboard && prefs.follow);
 }
 void choose(int i) {
     if (auto old = selected())
         old->draft = value(input);
+    view.left = view.top = 0;
     active = i;
     paused = false;
     if (auto s = selected())
@@ -179,6 +192,7 @@ void launch(int i, bool manual = true) {
     }
     if (i == active) {
         paused = false;
+        layout();
         status();
         render();
     }
@@ -220,7 +234,7 @@ void service() {
             auto code = s.run->exitCode;
             s.live = false;
             s.deadline = 0;
-            s.state = L"Exited  /  code " + to_wstring(code);
+            s.state = L"Exited\ncode " + to_wstring(code);
             bool again = s.relaunch;
             if (!s.stopping && code && s.run->cfg.restart && !closing) {
                 if (now - s.since > 60000)
@@ -228,15 +242,19 @@ void service() {
                 auto delay = retryDelay(++s.failures);
                 if (delay) {
                     s.retry = now + delay * 1000;
-                    s.state += L"  /  retry in " + to_wstring(delay) + L" s";
+                    s.state += L"\nRetry in " + to_wstring(delay) + L" s";
                 } else
-                    s.state += L"  /  retry limit reached";
+                    s.state += L"\nRetry limit";
             }
             s.stopping = s.relaunch = false;
             if (again && !closing)
                 launch(i);
-            if (i == active)
+            if (i == active) {
+                layout();
                 render();
+                if (!options)
+                    focusTab();
+            }
             InvalidateRect(item(Tab + i), nullptr, FALSE);
         }
         if (s.deadline && now >= s.deadline) {
@@ -287,42 +305,44 @@ void sendLine() {
         warn(mainWindow, L"Input is full or the process closed its input stream.");
     focusTab();
 }
-void search() {
-    auto term = value(findBox);
-    if (term.empty()) {
-        SetFocus(findBox);
-        return;
-    }
-    CHARRANGE sel{};
-    SendMessageW(output, EM_EXGETSEL, 0, (LPARAM)&sel);
-    FINDTEXTEXW q{{sel.cpMax, -1}, term.data(), {}};
-    auto found = [&] { return SendMessageW(output, EM_FINDTEXTEXW, FR_DOWN, (LPARAM)&q) >= 0; };
-    bool hit = found();
-    if (!hit) {
-        q.chrg.cpMin = 0;
-        hit = found();
-    }
-    if (!hit) {
-        MessageBeep(MB_OK);
-        return;
-    }
-    paused = true;
-    status();
-    SendMessageW(output, EM_EXSETSEL, 0, (LPARAM)&q.chrgText);
-    SendMessageW(output, EM_SCROLLCARET, 0, 0);
-}
+void search(bool prev = false) { view.search(value(findBox), prev); }
 void action(int id) {
     if (id >= Tab && id < Tab + int(slots.size())) {
         choose(id - Tab);
         return;
     }
     auto s = selected();
-    if (id == Add || id == Settings) {
-        showSettings(id == Add ? -1 : active);
+    if (id == 122) {
+        ShowWindow(mainWindow, SW_MINIMIZE);
         return;
     }
-    if (id == Find) {
-        search();
+    if (id == 123) {
+        ShowWindow(mainWindow, IsZoomed(mainWindow) ? SW_RESTORE : SW_MAXIMIZE);
+        return;
+    }
+    if (id == 124) {
+        PostMessageW(mainWindow, WM_CLOSE, 0, 0);
+        return;
+    }
+    if (id == Add || id == Settings || id == EditProfile) {
+        if (!closing)
+            showSettings(id == Settings ? -2 : id == Add ? -1 : active);
+        return;
+    }
+    if (id == Find || id == Earlier) {
+        search(id == Earlier);
+        return;
+    }
+    if (id == CopyAll) {
+        view.copy(true);
+        return;
+    }
+    if (id == Latest) {
+        paused = false;
+        render();
+        view.top = view.extent(false);
+        view.update();
+        status();
         return;
     }
     if (!s)
@@ -358,52 +378,115 @@ void action(int id) {
     }
     focusTab();
 }
+LRESULT CALLBACK searchProc(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR, DWORD_PTR) {
+    auto result = DefSubclassProc(w, m, a, b);
+    if (m == WM_PAINT && GetWindowTextLengthW(w) == 0 && GetFocus() != w) {
+        auto dc = GetDC(w);
+        auto old = SelectObject(dc, small);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(119, 134, 152));
+        RECT r;
+        GetClientRect(w, &r);
+        r.left += 5;
+        DrawTextW(dc, L"Search...", -1, &r, DT_SINGLELINE | DT_VCENTER);
+        SelectObject(dc, old);
+        ReleaseDC(w, dc);
+    }
+    if (m == WM_SETFOCUS || m == WM_KILLFOCUS)
+        InvalidateRect(w, nullptr, TRUE);
+    return result;
+}
 void init(HWND w) {
     mainWindow = w;
-    label(w, L"PROCESS", 15, 15, 144);
-    button(w, L"Start", Start, 14, 46, 144);
-    button(w, L"Stop", Stop, 14, 84, 144);
-    button(w, L"Restart", Restart, 14, 122, 144);
-    label(w, L"OUTPUT", 15, 176, 144);
-    button(w, L"Pause view", Pause, 14, 205, 144);
-    button(w, L"Clear", Clear, 14, 243, 144);
-    findBox = edit(w, 109, 14, 292, 144);
-    button(w, L"Find next", Find, 14, 324, 144);
-    button(w, L"+   Add script", Add, 14, 379, 144);
-    button(w, L"<", Prev, 14, 421, 68);
-    button(w, L">", Next, 90, 421, 68);
-    button(w, L"Settings", Settings, 14, 500, 144);
+    auto caption = [&](const wchar_t *t, int y) {
+        auto c = control(w, L"STATIC", t, -1, 8, y, 82, 22, SS_CENTERIMAGE);
+        SendMessageW(c, WM_SETFONT, (WPARAM)small, FALSE);
+    };
+    auto tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP,
+                               CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, w,
+                               nullptr, GetModuleHandleW(nullptr), nullptr);
+    auto icon = [&](int id, int x, int y, int width, const wchar_t *title) {
+        auto b = button(w, title, id, x, y, width, 28);
+        TOOLINFOW ti{};
+        ti.cbSize = sizeof(ti);
+        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        ti.hwnd = w;
+        ti.uId = (UINT_PTR)b;
+        ti.lpszText = const_cast<wchar_t *>(title);
+        SendMessageW(tip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+    };
+    caption(L"PROCESS", 5);
+    icon(Start, 5, 30, 27, L"Start");
+    icon(Stop, 34, 30, 27, L"Stop / cancel retry");
+    icon(Restart, 63, 30, 27, L"Restart");
+    button(w, L"+ Add", Add, 5, 62, 42, 27);
+    button(w, L"Edit", EditProfile, 49, 62, 41, 27);
+    caption(L"OUTPUT", 99);
+    button(w, L"Pause", Pause, 5, 124, 85, 26);
+    button(w, L"Clear", Clear, 5, 154, 85, 26);
+    button(w, L"Copy all", CopyAll, 5, 184, 85, 26);
+    button(w, L"Latest", Latest, 5, 214, 85, 26);
+    findBox = edit(w, 109, 5, 254, 85);
+    SendMessageW(findBox, WM_SETFONT, (WPARAM)small, FALSE);
+    button(w, L"Previous", Earlier, 5, 282, 85, 26);
+    button(w, L"Next", Find, 5, 312, 85, 26);
+    button(w, L"<", Prev, 5, 346, 41, 26);
+    button(w, L">", Next, 49, 346, 41, 26);
+    button(w, L"Settings", Settings, 5, 560, 85);
+    button(w, L"\u2014", 122, 0, 0, 34);
+    button(w, L"\u25a1", 123, 0, 0, 34);
+    button(w, L"\u00d7", 124, 0, 0, 34);
     for (int i = 0; i < 64; i++)
         button(w, L"", Tab + i, 0, 0, 1);
-    output = control(w, MSFTEDIT_CLASS, L"", 120, 174, 56, 600, 370,
-                     ES_MULTILINE | ES_READONLY | ES_NOHIDESEL | ES_AUTOHSCROLL | WS_VSCROLL |
-                         WS_HSCROLL | WS_TABSTOP);
-    if (!output) {
-        warn(w, L"Windows RichEdit could not be loaded.");
-        ExitProcess(1);
-    }
-    SendMessageW(output, EM_SETBKGNDCOLOR, 0, field);
-    SendMessageW(output, EM_SETTARGETDEVICE, 0, 1);
-    SendMessageW(output, EM_EXLIMITTEXT, 0, 2000000);
-    SendMessageW(output, EM_SETUNDOLIMIT, 0, 0);
-    CHARFORMAT2W fmt{};
-    fmt.cbSize = sizeof(fmt);
-    fmt.dwMask = CFM_COLOR | CFM_SIZE | CFM_FACE;
-    fmt.crTextColor = fg;
-    fmt.yHeight = 220;
-    wcscpy_s(fmt.szFaceName, LF_FACESIZE, L"Consolas");
-    SendMessageW(output, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&fmt);
-    input = edit(w, 121, 174, 478, 500);
+    output = control(w, L"SVM.View", L"", 120, 96, 42, 600, 370, WS_TABSTOP);
+    input = edit(w, 121, 96, 478, 500);
     button(w, L"Send", Send, 700, 478, 90);
-    label(w, L"", 174, 520, 600, Status);
+    control(w, L"STATIC", L"", Status, 5, 390, 85, 155, SS_OWNERDRAW);
+    SetWindowSubclass(findBox, searchProc, 1, 0);
     slots.resize(profiles.size());
     choose(profiles.empty() ? -1 : 0);
 }
 LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     switch (m) {
-    case WM_GETMINMAXINFO:
-        ((MINMAXINFO *)b)->ptMinTrackSize = {760, 565};
+    case WM_APP + 50:
+        layout();
+        status();
+        render();
+        focusTab();
         return 0;
+    case WM_NCCALCSIZE:
+        return 0;
+    case WM_NCHITTEST: {
+        POINT p{GET_X_LPARAM(b), GET_Y_LPARAM(b)};
+        ScreenToClient(w, &p);
+        RECT r;
+        GetClientRect(w, &r);
+        if (!IsZoomed(w) && !(p.x >= r.right - 102 && p.y < 30)) {
+            bool l = p.x < 5, h = p.x >= r.right - 5, t = p.y < 4, d = p.y >= r.bottom - 5;
+            if (t)
+                return l ? HTTOPLEFT : h ? HTTOPRIGHT : HTTOP;
+            if (d)
+                return l ? HTBOTTOMLEFT : h ? HTBOTTOMRIGHT : HTBOTTOM;
+            if (l)
+                return HTLEFT;
+            if (h)
+                return HTRIGHT;
+        }
+        if (p.y < 33 && ChildWindowFromPointEx(w, p, CWP_SKIPINVISIBLE) == w)
+            return HTCAPTION;
+        return HTCLIENT;
+    }
+    case WM_GETMINMAXINFO: {
+        auto info = (MINMAXINFO *)b;
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi);
+        info->ptMaxPosition = {mi.rcWork.left - mi.rcMonitor.left,
+                               mi.rcWork.top - mi.rcMonitor.top};
+        info->ptMaxSize = {mi.rcWork.right - mi.rcWork.left, mi.rcWork.bottom - mi.rcWork.top};
+
+        ((MINMAXINFO *)b)->ptMinTrackSize = {620, 580};
+        return 0;
+    }
     case WM_CREATE:
         init(w);
         return 0;
@@ -412,11 +495,22 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         return colors(m, a);
     case WM_DRAWITEM: {
         auto &d = *(DRAWITEMSTRUCT *)b;
+        if (d.CtlID == Status) {
+            auto r = d.rcItem;
+            paint(d.hDC, r, field);
+            InflateRect(&r, -5, -5);
+            SelectObject(d.hDC, small);
+            SetBkMode(d.hDC, TRANSPARENT);
+            SetTextColor(d.hDC, fg);
+            auto text = value(d.hwndItem);
+            DrawTextW(d.hDC, text.c_str(), -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
+            return TRUE;
+        }
         int i = int(d.CtlID) - Tab;
         if (i >= 0 && i < int(slots.size())) {
             auto &s = slots[i];
             drawButton(d, i == active,
-                       s.live    ? accent
+                       s.live    ? rgb(profiles[i].color)
                        : s.retry ? RGB(245, 188, 100)
                                  : muted,
                        s.unread);
@@ -428,11 +522,12 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         if (output) {
             if (a != SIZE_MINIMIZED) {
                 layout();
-                changes();
+                if (IsWindowVisible(w) && selected() && selected()->run && selected()->run->dirty)
+                    changes();
                 if (auto s = selected())
                     s->unread = false;
                 status();
-                render();
+                view.update();
             } else
                 KillTimer(w, 3);
         }
@@ -444,7 +539,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     case OUTPUT:
         if (!IsIconic(w) && !renderPending) {
             renderPending = true;
-            SetTimer(w, 1, 65, nullptr);
+            SetTimer(w, 1, prefs.refresh, nullptr);
         }
         return 0;
     case EXITED:
@@ -515,7 +610,7 @@ bool keyboard(MSG &msg) {
             return true;
         }
         if (msg.wParam == VK_RETURN && msg.hwnd == findBox) {
-            search();
+            search(GetKeyState(VK_SHIFT) < 0);
             return true;
         }
         if (msg.wParam == VK_ESCAPE) {
@@ -560,20 +655,30 @@ int app(HINSTANCE instance) {
         return 1;
     }
     bool safeStart = markerError == ERROR_ALREADY_EXISTS;
-    LoadLibraryW(L"Msftedit.dll");
+    INITCOMMONCONTROLSEX initControls{sizeof(initControls), ICC_WIN95_CLASSES};
+    InitCommonControlsEx(&initControls);
     back = CreateSolidBrush(bg);
     editor = CreateSolidBrush(field);
     auto makeFont = [](int weight) {
         return CreateFontW(-15, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY,
                            0, L"Segoe UI");
     };
+    small = CreateFontW(-13, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY,
+                        0, L"Segoe UI");
     font = makeFont(FW_NORMAL);
     heavy = makeFont(FW_SEMIBOLD);
     WNDCLASSW c{};
     c.hInstance = instance;
     c.hbrBackground = back;
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    c.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    c.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
+    if (!c.hIcon)
+        c.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    c.lpfnWndProc = viewProc;
+    c.lpszClassName = L"SVM.View";
+    c.hCursor = LoadCursorW(nullptr, IDC_IBEAM);
+    RegisterClassW(&c);
+    c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     c.lpfnWndProc = settingsProc;
     c.lpszClassName = L"SVM.Settings";
     RegisterClassW(&c);
@@ -581,8 +686,11 @@ int app(HINSTANCE instance) {
     c.lpszClassName = L"SVM.Main";
     RegisterClassW(&c);
     HWND w = CreateWindowW(c.lpszClassName, L"Script View Manager",
-                           WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-                           1060, 670, nullptr, nullptr, instance, nullptr);
+                           WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX |
+                               WS_CLIPCHILDREN,
+                           std::max(0, (GetSystemMetrics(SM_CXSCREEN) - 1060) / 2),
+                           std::max(0, (GetSystemMetrics(SM_CYSCREEN) - 670) / 2), 1060, 670,
+                           nullptr, nullptr, instance, nullptr);
     if (!w)
         return 1;
     ShowWindow(w, minimized && !safeStart ? SW_SHOWMINNOACTIVE : SW_SHOW);

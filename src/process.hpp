@@ -193,7 +193,7 @@ struct Run {
                 if (!fs::is_regular_file(bridge, ec))
                     return L"bridge.py is missing beside the manager.";
                 cmd += quote(bridge) + L" " + to_wstring(reinterpret_cast<uintptr_t>(interrupt.h)) +
-                       (p.mode == Keys ? L" keys " : L" lines ") + (p.dashboard ? L"1 " : L"0 ");
+                       (p.mode == Keys ? L" keys " : L" lines ") + (p.ansi ? L"1 " : L"0 ");
             }
             cmd += quote(p.path);
         }

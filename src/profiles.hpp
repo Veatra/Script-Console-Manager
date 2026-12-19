@@ -46,14 +46,16 @@ constexpr DWORD priorityClasses[] = {IDLE_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_
                                      HIGH_PRIORITY_CLASS};
 struct Profile {
     wstring name, path, args, dir, python = L"python.exe", affinity, stop;
-    int mode = Lines, priority = 2, history = 32, points = 11, grace = 8;
-    bool autostart = false, restart = false, dashboard = false, highlight = true, input = true;
+    int mode = Lines, priority = 2, history = 128, points = 11, grace = 8;
+    bool autostart = true, restart = true, dashboard = false, highlight = true, input = true;
+    unsigned color = 0x63ddb9;
+    bool ansi = true;
     bool valid() const {
-        return !name.empty() && !path.empty() && mode >= 0 && mode <= Program && priority >= 0 &&
-               priority <= 4 && history >= 8 && history <= 512 && points >= 7 && points <= 32 &&
-               grace >= 1 && grace <= 120 && (mode == Program || !python.empty()) &&
-               name.size() <= 80 && path.find('"') == wstring::npos &&
-               python.find('"') == wstring::npos;
+        return color <= 0xffffff && !name.empty() && !path.empty() && mode >= 0 &&
+               mode <= Program && priority >= 0 && priority <= 4 && history >= 8 &&
+               history <= 512 && points >= 7 && points <= 32 && grace >= 1 && grace <= 120 &&
+               (mode == Program || !python.empty()) && name.size() <= 80 &&
+               path.find('"') == wstring::npos && python.find('"') == wstring::npos;
     }
     bool mask(DWORD_PTR &result) const {
         result = 0;
@@ -68,8 +70,19 @@ struct Profile {
                !(result & ~allowed);
     }
 };
+struct Preferences {
+    bool privateBytes = true, working = false, uptime = true, mode = true, showPid = false,
+         showInput = true, caseSensitive = false, follow = true;
+    int rows = 2, refresh = 100, sample = 5, wheel = 3, history = 128, points = 11;
+    bool valid() const {
+        return rows >= 1 && rows <= 2 && refresh >= 40 && refresh <= 2000 && sample >= 1 &&
+               sample <= 120 && wheel >= 1 && wheel <= 20 && history >= 8 && history <= 512 &&
+               points >= 7 && points <= 32;
+    }
+};
+inline Preferences prefs;
 inline bool save(const fs::path &path, const vector<Profile> &list, bool minimized) {
-    if (path.empty())
+    if (path.empty() || !prefs.valid() || list.size() > 64)
         return false;
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
@@ -78,7 +91,11 @@ inline bool save(const fs::path &path, const vector<Profile> &list, bool minimiz
     auto tmp = path;
     tmp += L".new";
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out << "SVM1 " << minimized << " " << list.size() << "\n";
+    out << "SVM2 " << minimized << " " << list.size() << "\n";
+    out << prefs.privateBytes << " " << prefs.working << " " << prefs.uptime << " " << prefs.mode
+        << " " << prefs.showPid << " " << prefs.showInput << " " << prefs.caseSensitive << " "
+        << prefs.follow << " " << prefs.rows << " " << prefs.refresh << " " << prefs.sample << " "
+        << prefs.wheel << " " << prefs.history << " " << prefs.points << "\n";
     for (auto &p : list) {
         if (!p.valid())
             return false;
@@ -86,7 +103,8 @@ inline bool save(const fs::path &path, const vector<Profile> &list, bool minimiz
             out << std::quoted(utf8(*s)) << " ";
         out << p.mode << " " << p.priority << " " << p.history << " " << p.points << " " << p.grace
             << " " << p.autostart << " " << p.restart << " " << p.dashboard << " " << p.highlight
-            << " " << p.input << "\n";
+            << " " << p.input << " " << std::hex << std::setw(6) << std::setfill('0') << p.color
+            << std::dec << " " << p.ansi << "\n";
     }
     out.close();
     return out.good() && MoveFileExW(tmp.c_str(), path.c_str(),
@@ -104,7 +122,15 @@ inline bool load(const fs::path &path, vector<Profile> &list, bool &minimized) {
     std::string header, s;
     int count;
     bool mini;
-    if (!(in >> header >> mini >> count) || header != "SVM1" || count < 0 || count > 64)
+    if (!(in >> header >> mini >> count) || (header != "SVM1" && header != "SVM2") || count < 0 ||
+        count > 64)
+        return false;
+    Preferences next;
+    if (header == "SVM2" &&
+        (!(in >> next.privateBytes >> next.working >> next.uptime >> next.mode >> next.showPid >>
+           next.showInput >> next.caseSensitive >> next.follow >> next.rows >> next.refresh >>
+           next.sample >> next.wheel >> next.history >> next.points) ||
+         !next.valid()))
         return false;
     vector<Profile> items(count);
     for (auto &p : items) {
@@ -117,13 +143,14 @@ inline bool load(const fs::path &path, vector<Profile> &list, bool &minimized) {
         }
         if (!(in >> p.mode >> p.priority >> p.history >> p.points >> p.grace >> p.autostart >>
               p.restart >> p.dashboard >> p.highlight >> p.input) ||
-            !p.valid())
+            (header == "SVM2" && !(in >> std::hex >> p.color >> std::dec >> p.ansi)) || !p.valid())
             return false;
     }
     in >> std::ws;
     if (!in.eof())
         return false;
     list = std::move(items);
+    prefs = next;
     minimized = mini;
     return true;
 }

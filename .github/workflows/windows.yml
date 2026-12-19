@@ -34,8 +34,14 @@ jobs:
         timeout-minutes: 2
         run: python tests/desktop.py
       - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: UI-checks
+          path: '*.bmp'
+      - uses: actions/upload-artifact@v4
         with:
           name: ScriptViewManager-x64
           path: |
             build/ScriptViewManager.exe
             build/bridge.py
+            build/vendor/

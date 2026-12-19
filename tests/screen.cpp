@@ -20,7 +20,7 @@ int main() {
     assert(t.lines.size() == 3);
     t.dashboard = true;
     t.feed("\x1b[H\x1b[2J{\\test}");
-    assert(t.lines.size() == 1 && rich(t.lines, 11, true).find("\\{\\\\test\\}") != string::npos);
+    assert(t.lines.size() == 1 && t.lines.front().size() == 7);
     t.feed("\r\n\x1b]52;no");
     t.feed("pe\x1b\\ok");
     assert(t.lines.back().size() == 2);

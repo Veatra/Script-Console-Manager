@@ -3,13 +3,43 @@
 #include "process.hpp"
 #include <commctrl.h>
 #include <commdlg.h>
-#include <richedit.h>
+#include <shellapi.h>
 namespace svm {
 constexpr COLORREF bg = RGB(23, 28, 36), panel = RGB(34, 41, 52), field = RGB(16, 20, 25),
                    fg = RGB(219, 228, 240), muted = RGB(158, 174, 197), accent = RGB(99, 221, 185),
                    danger = RGB(255, 136, 146);
 inline HBRUSH back, editor;
-inline HFONT font, heavy;
+inline HFONT font, heavy, small;
+inline COLORREF rgb(unsigned n) { return RGB(n >> 16, n >> 8 & 255, n & 255); }
+constexpr unsigned swatches[] = {0x63ddb9, 0x93d97d, 0xc0d987, 0xf5cd78, 0xf6a26b, 0xf48788,
+                                 0xe68ebb, 0xc2a0f4, 0x9caaff, 0x78bafb, 0x6ad4e4, 0xaabbd0};
+inline wstring hex(unsigned c) {
+    wchar_t buf[12];
+    swprintf_s(buf, 12, L"#%06X", c);
+    return buf;
+}
+inline bool manager = false, advanced = false;
+inline void processIcon(HDC dc, int id, COLORREF color, RECT r) {
+    int x = r.right / 2, y = r.bottom / 2;
+    auto brush = CreateSolidBrush(color);
+    auto pen = CreatePen(PS_SOLID, 2, color);
+    auto b = SelectObject(dc, brush), p = SelectObject(dc, pen);
+    if (id == 100) {
+        POINT pts[] = {{x - 3, y - 5}, {x + 5, y}, {x - 3, y + 5}};
+        Polygon(dc, pts, 3);
+    }
+    if (id == 101)
+        Rectangle(dc, x - 4, y - 4, x + 5, y + 5);
+    if (id == 102) {
+        Arc(dc, x - 6, y - 6, x + 6, y + 6, x + 5, y - 4, x + 6, y + 2);
+        POINT pts[] = {{x + 4, y - 7}, {x + 5, y - 2}, {x, y - 2}};
+        Polygon(dc, pts, 3);
+    }
+    SelectObject(dc, b);
+    SelectObject(dc, p);
+    DeleteObject(pen);
+    DeleteObject(brush);
+}
 inline HWND mainWindow, options, output, input, findBox;
 inline vector<Profile> profiles;
 inline bool minimized = false;
@@ -61,7 +91,7 @@ inline void drawButton(DRAWITEMSTRUCT &d, bool chosen = false, COLORREF dot = 0,
     HDC dc = d.hDC;
     RECT r = d.rcItem;
     auto s = value(d.hwndItem);
-    bool toggle = d.CtlID >= 230 && d.CtlID <= 235;
+    bool toggle = (d.CtlID >= 230 && d.CtlID <= 249) || (d.CtlID >= 300 && d.CtlID < 364);
     bool on = toggle && GetWindowLongPtrW(d.hwndItem, GWLP_USERDATA);
     bool primary = d.CtlID == IDOK || d.CtlID == 100;
     bool disabled = d.itemState & ODS_DISABLED;
@@ -74,16 +104,39 @@ inline void drawButton(DRAWITEMSTRUCT &d, bool chosen = false, COLORREF dot = 0,
     paint(dc, r, fill);
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, (primary || chosen) ? heavy : font);
-    SetTextColor(dc, disabled         ? RGB(102, 116, 132)
-                     : primary        ? field
-                     : on             ? accent
-                     : d.CtlID == 101 ? danger
-                                      : fg);
+    SetTextColor(dc, disabled                           ? RGB(102, 116, 132)
+                     : primary                          ? field
+                     : on                               ? accent
+                     : d.CtlID == 101 || d.CtlID == 124 ? danger
+                                                        : fg);
+    if (d.CtlID >= 100 && d.CtlID <= 102) {
+        processIcon(dc, d.CtlID, GetTextColor(dc), r);
+        return;
+    }
+    if (d.CtlID >= 400 && d.CtlID < 412) {
+        InflateRect(&r, -2, -2);
+        paint(dc, r, rgb(swatches[d.CtlID - 400]));
+        if (on || GetWindowLongPtrW(d.hwndItem, GWLP_USERDATA)) {
+            InflateRect(&r, -5, -5);
+            paint(dc, r, field);
+        }
+        return;
+    }
+    if (d.CtlID >= 300 && d.CtlID < 364) {
+        toggle = false;
+        if (on)
+            paint(dc, r, RGB(34, 77, 73));
+    }
+    if (d.CtlID == 122 || d.CtlID == 123 || d.CtlID == 124)
+        paint(dc, r, d.CtlID == 124 && (d.itemState & ODS_SELECTED) ? danger : bg);
+    if (d.CtlID >= 103 && d.CtlID <= 119)
+        SelectObject(dc, small);
     if (chosen || unread)
-        paint(dc, {0, r.bottom - 3, r.right, r.bottom}, chosen ? accent : RGB(125, 170, 255));
+        paint(dc, {0, r.bottom - 3, r.right, r.bottom},
+              chosen ? rgb(profiles[d.CtlID - 500].color) : RGB(245, 193, 111));
     if (dot) {
-        paint(dc, {9, 13, 16, 20}, dot);
-        r.left += 22;
+        paint(dc, {8, 10, 14, 16}, dot);
+        r.left += 19;
         r.right -= 4;
     }
     if (toggle) {
@@ -112,23 +165,6 @@ inline void warn(HWND w, const wstring &s) {
 inline int editing = -1;
 inline bool running(int index);
 inline void commitProfile(int index, const Profile &p, bool remove);
-inline void fill(int index) {
-    editing = index;
-    Profile p = index < 0 ? Profile{} : profiles[index];
-    int id = 201;
-    for (auto &s : {p.name, p.path, p.args, p.dir, p.python, p.affinity, p.stop,
-                    to_wstring(p.history), to_wstring(p.points), to_wstring(p.grace)})
-        SetWindowTextW(opt(id++), s.c_str());
-    setChoice(211, p.mode);
-    setChoice(212, p.priority);
-    check(230, p.autostart);
-    check(231, p.restart);
-    check(232, p.dashboard);
-    check(233, p.highlight);
-    check(234, p.input);
-    check(235, minimized);
-    EnableWindow(opt(220), index >= 0 && !running(index));
-}
 inline void browse(bool interpreter) {
     wchar_t buf[32768] = {};
     OPENFILENAMEW dialog{};
@@ -151,74 +187,224 @@ inline void browse(bool interpreter) {
         }
     }
 }
-inline void buildSettings(HWND w) {
-    options = w;
-    label(w, L"SCRIPTS  /  AUTOSTART", 18, 12, 240);
-    auto list = combo(w, 200, 18, 40, 215, {L"+  New script"});
-    for (auto &p : profiles) {
-        auto s = (p.autostart ? L"*  " : L"") + p.name;
-        SendMessageW(list, CB_ADDSTRING, 0, (LPARAM)s.c_str());
+inline int cpuPage = 0;
+inline DWORD_PTR allowed = 0;
+inline void cores() {
+    for (int i = 0; i < 64; i++)
+        ShowWindow(opt(300 + i),
+                   i / 16 == cpuPage && (allowed & (DWORD_PTR(1) << i)) ? SW_SHOW : SW_HIDE);
+}
+inline int number(int id) {
+    auto s = value(opt(id));
+    return s.size() > 7 || s.find_first_not_of(L"0123456789") != wstring::npos ? 0
+                                                                               : _wtoi(s.c_str());
+}
+inline void fieldValue(int id, int x, int y, int w, const wstring &s) {
+    SetWindowTextW(edit(options, id, x, y, w), s.c_str());
+}
+inline void heading(const wchar_t *name, int x, int y) {
+    auto h = control(options, L"STATIC", name, -1, x, y, 360, 22, SS_LEFT | SS_CENTERIMAGE);
+    SendMessageW(h, WM_SETFONT, (WPARAM)heavy, FALSE);
+}
+inline void footer(int y) {
+    button(options, L"Cancel", IDCANCEL, 563, y, 105);
+    button(options, L"Save", IDOK, 681, y, 107);
+}
+inline void swatch() {
+    auto s = value(opt(213));
+    for (int i = 0; i < 12; i++)
+        check(400 + i, _wcsicmp(hex(swatches[i]).c_str(), s.c_str()) == 0);
+}
+inline void editorForm() {
+    auto w = options;
+    Profile p;
+    if (editing >= 0)
+        p = profiles[editing];
+    else {
+        p.history = prefs.history;
+        p.points = prefs.points;
     }
-    setChoice(200, editing + 1);
-    label(w, L"Tab name", 250, 12, 160);
-    edit(w, 201, 250, 40, 205);
-    label(w, L"Input and launch mode", 474, 12, 225);
-    combo(w, 211, 474, 40, 228,
-          {L"Python  /  Line input", L"Python  /  Hotkeys", L"Python  /  Direct",
-           L"Program  /  UTF-8"});
-    auto row = [&](int id, int y, const wchar_t *name, bool pick) {
-        label(w, name, 18, y, 157);
-        edit(w, id, 178, y, pick ? 428 : 524);
+    heading(L"Launch", 20, 12);
+    label(w, L"Tab name", 20, 44, 110);
+    fieldValue(201, 150, 44, 271, p.name);
+    combo(w, 211, 438, 44, 350,
+          {L"Python   /   Line input + ANSI", L"Python   /   Single-key controls",
+           L"Python   /   Direct (no adapter)", L"Program   /   UTF-8 executable"});
+    setChoice(211, p.mode);
+    auto row = [&](int id, int y, const wchar_t *title, const wstring &s, bool pick) {
+        label(w, title, 20, y, 128, id == 204 ? 226 : -1);
+        fieldValue(id, 150, y, pick ? 538 : 638, s);
         if (pick)
-            button(w, L"Browse", id == 202 ? 217 : 221, 616, y, 86, 25);
+            button(w, L"Browse", id == 202 ? 217 : 221, 699, y, 89, 25);
     };
-    row(202, 82, L"Script or executable", true);
-    row(203, 116, L"Launch arguments", false);
-    row(204, 150, L"Working directory", false);
-    row(205, 184, L"Python interpreter", true);
-    label(w, L"CPU priority", 18, 221, 148);
-    combo(w, 212, 18, 246, 152, {L"Idle", L"Below normal", L"Normal", L"Above normal", L"High"});
-    label(w, L"Affinity (hex)", 188, 221, 145);
-    edit(w, 206, 188, 246, 124);
-    label(w, L"History (Ki chars)", 333, 221, 145);
-    edit(w, 208, 333, 246, 135);
-    label(w, L"Font (pt)", 488, 221, 94);
-    edit(w, 209, 488, 246, 78);
-    label(w, L"Stop wait (s)", 584, 221, 118);
-    edit(w, 210, 584, 246, 118);
-    row(207, 286, L"Stop command", false);
+    row(202, 78, L"Script or EXE", p.path, true);
+    row(203, 112, L"Arguments", p.args, false);
+    row(205, 146, L"Interpreter", p.python, true);
+    const wchar_t *toggles[] = {L"Start with manager", L"Restart on failure", L"Dashboard clears",
+                                L"Highlight errors",   L"Enable input",       L"ANSI adapter"};
+    int i = 0;
+    for (bool flag : {p.autostart, p.restart, p.dashboard, p.highlight, p.input, p.ansi}) {
+        button(w, toggles[i], 230 + i, 20 + (i % 3) * 260, 186 + i / 3 * 36, 248, 30);
+        check(230 + i, flag);
+        ++i;
+    }
+    heading(L"Output", 20, 263);
+    label(w, L"History limit", 20, 294, 110);
+    fieldValue(208, 150, 294, 103, to_wstring(p.history * 1024));
+    label(w, L"characters per tab (8,192 to 524,288)", 263, 294, 289);
+    label(w, L"Font size (pt)", 578, 294, 110);
+    fieldValue(209, 702, 294, 86, to_wstring(p.points));
+    label(w, L"Tab color", 20, 330, 116);
+    for (int j = 0; j < 12; j++)
+        button(w, L"", 400 + j, 150 + j * 36, 329, 32, 28);
+    label(w, L"Custom", 597, 330, 76);
+    fieldValue(213, 677, 330, 111, hex(p.color));
+    swatch();
+    heading(L"Scheduling", 20, 370);
+    label(w, L"CPU priority", 20, 400, 128);
+    combo(w, 212, 150, 400, 184, {L"Idle", L"Below normal", L"Normal", L"Above normal", L"High"});
+    setChoice(212, p.priority);
+    label(w, L"Pick logical CPUs below or leave all unselected for automatic.", 351, 400, 437);
+    label(w, L"CPU affinity", 20, 435, 118);
+    DWORD_PTR system = 0;
+    GetProcessAffinityMask(GetCurrentProcess(), &allowed, &system);
+    auto bits = wcstoull(p.affinity.c_str(), nullptr, 16);
+    cpuPage = 0;
+    for (int k = 0; k < 64; k++) {
+        button(w, to_wstring(k).c_str(), 300 + k, 150 + (k % 16) * 31, 434, 29, 26);
+        check(300 + k, (bits & (DWORD_PTR(1) << k)) != 0);
+    }
+    cores();
+    button(w, L">", 222, 648, 434, 34, 26);
+    EnableWindow(opt(222), allowed > 65535);
+    button(w, L"Auto", 223, 692, 434, 96, 26);
+    button(w, L"+   Advanced", 224, 20, 477, 144, 28);
+    label(w, L"Launch changes apply after restarting the script.", 184, 480, 598);
+    row(204, 519, L"Working folder", p.dir, false);
+    label(w, L"Stop command", 20, 555, 126, 227);
+    fieldValue(207, 150, 555, 325, p.stop);
+    label(w, L"Stop timeout (s)", 528, 555, 150, 228);
+    fieldValue(210, 702, 555, 86, to_wstring(p.grace));
     label(w,
-          L"Blank uses Ctrl+C in adapted Python or EOF in direct mode. Default folder is the "
-          L"script folder.",
-          18, 319, 688);
-    const wchar_t *toggles[] = {L"Start with manager", L"Restart on failure",
-                                L"Dashboard clears",   L"Highlight errors",
-                                L"Enable input",       L"App starts minimized"};
-    for (int i = 0; i < 6; i++)
-        button(w, toggles[i], 230 + i, 18 + 231 * (i % 3), 357 + 40 * (i / 3), 222);
-    label(w,
-          L"Use Hotkeys for msvcrt.getch().   * = autostart.   Leave affinity empty for all "
-          L"available CPUs.",
-          18, 441, 688);
-    label(w, L"Profile changes take effect on next launch. Save before switching profiles.", 18,
-          464, 688);
-    button(w, L"Remove", 220, 18, 503, 103);
-    button(w, L"Cancel", IDCANCEL, 474, 503, 105);
-    button(w, L"Save", IDOK, 591, 503, 111);
-    fill(editing);
+          L"Blank folder uses the script directory. Blank stop sends a Python interrupt or closes "
+          L"direct input.",
+          20, 586, 763, 225);
+    for (int id : {204, 207, 210, 225, 226, 227, 228})
+        ShowWindow(opt(id), SW_HIDE);
+    button(w, L"Remove profile", 220, 20, 521, 146);
+    EnableWindow(opt(220), editing >= 0 && !running(editing));
+    footer(521);
+}
+inline void toggleAdvanced() {
+    advanced = !advanced;
+    SetWindowTextW(opt(224), advanced ? L"-   Advanced" : L"+   Advanced");
+    for (int id : {204, 207, 210, 225, 226, 227, 228})
+        ShowWindow(opt(id), advanced ? SW_SHOW : SW_HIDE);
+    for (int id : {220, IDOK, IDCANCEL}) {
+        RECT r;
+        GetWindowRect(opt(id), &r);
+        POINT p{r.left, r.top};
+        ScreenToClient(options, &p);
+        SetWindowPos(opt(id), nullptr, p.x, advanced ? 619 : 521, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    }
+    RECT r, client;
+    GetWindowRect(options, &r);
+    GetClientRect(options, &client);
+    int height = (advanced ? 667 : 569) + r.bottom - r.top - client.bottom;
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(MonitorFromWindow(options, MONITOR_DEFAULTTONEAREST), &mi);
+    SetWindowPos(options, nullptr, r.left,
+                 std::max(mi.rcWork.top, std::min(r.top, mi.rcWork.bottom - height)),
+                 r.right - r.left, height, SWP_NOZORDER);
+    RedrawWindow(options, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+inline void managerForm() {
+    auto w = options;
+    heading(L"Manager", 20, 14);
+    heading(L"Sidebar statistics", 427, 14);
+    const wchar_t *flags[] = {L"Start minimized",
+                              L"Show input row when available",
+                              L"Case-sensitive search",
+                              L"Follow newest output",
+                              L"Private committed memory",
+                              L"Working set",
+                              L"Uptime",
+                              L"Input mode",
+                              L"Process ID"};
+    int i = 0;
+    for (bool flag : {minimized, prefs.showInput, prefs.caseSensitive, prefs.follow,
+                      prefs.privateBytes, prefs.working, prefs.uptime, prefs.mode, prefs.showPid}) {
+        button(w, flags[i], 240 + i, i < 4 ? 20 : 427, 46 + (i < 4 ? i : i - 4) * 35, 361, 30);
+        check(240 + i, flag);
+        i++;
+    }
+    heading(L"Display and performance", 20, 234);
+    const wchar_t *titles[] = {L"Maximum tab rows (1-2)",         L"Output batching (40-2000 ms)",
+                               L"Stats interval (1-120 seconds)", L"Mouse wheel lines (1-20)",
+                               L"New history limit (characters)", L"New font size (7-32 pt)"};
+    i = 0;
+    for (int n : {prefs.rows, prefs.refresh, prefs.sample, prefs.wheel, prefs.history * 1024,
+                  prefs.points}) {
+        int x = i % 2 ? 427 : 20, y = 269 + (i / 2) * 36;
+        label(w, titles[i], x, y, 248);
+        fieldValue(250 + i, x + 253, y, 108, to_wstring(n));
+        i++;
+    }
+    heading(L"All profiles", 20, 391);
+    label(w, L"Edit profiles.txt with the manager closed, or apply a default below when saving.",
+          20, 419, 754);
+    button(w, L"Open config folder", 260, 20, 451, 202);
+    button(w, L"Apply history to all", 238, 235, 451, 247);
+    button(w, L"Apply font to all", 239, 494, 451, 246);
+    label(w, L"Bulk changes apply on each script's next launch.", 20, 518, 525);
+    footer(521);
+}
+inline void saveManager() {
+    Preferences n;
+    n.showInput = checked(241);
+    n.caseSensitive = checked(242);
+    n.follow = checked(243);
+    n.privateBytes = checked(244);
+    n.working = checked(245);
+    n.uptime = checked(246);
+    n.mode = checked(247);
+    n.showPid = checked(248);
+    n.rows = number(250);
+    n.refresh = number(251);
+    n.sample = number(252);
+    n.wheel = number(253);
+    n.history = number(254);
+    n.points = number(255);
+    if (n.history < 8192 || n.history > 524288)
+        return warn(options, L"Use 8192 to 524288 characters.");
+    n.history = (n.history + 1023) / 1024;
+    if (!n.valid())
+        return warn(options, L"Check the ranges beside the settings.");
+    auto copy = profiles;
+    for (auto &p : copy) {
+        if (checked(238))
+            p.history = n.history;
+        if (checked(239))
+            p.points = n.points;
+    }
+    auto before = prefs;
+    prefs = n;
+    if (!save(settingsPath(), copy, checked(240))) {
+        prefs = before;
+        return warn(options, L"Could not save settings.");
+    }
+    minimized = checked(240);
+    profiles.swap(copy);
+    DestroyWindow(options);
+    SendMessageW(mainWindow, WM_APP + 50, 0, 0);
 }
 inline void saveOption(bool remove) {
     Profile p;
     int id = 201;
-    for (auto dest : {&p.name, &p.path, &p.args, &p.dir, &p.python, &p.affinity, &p.stop})
+    for (auto dest : {&p.name, &p.path, &p.args, &p.dir, &p.python})
         *dest = value(opt(id++));
-    auto number = [](int k) {
-        auto s = value(opt(k));
-        return s.size() > 4 || s.find_first_not_of(L"0123456789") != wstring::npos
-                   ? 0
-                   : _wtoi(s.c_str());
-    };
-    p.history = number(208);
+    p.stop = value(opt(207));
+    p.history = (number(208) + 1023) / 1024;
     p.points = number(209);
     p.grace = number(210);
     p.mode = choice(211);
@@ -228,20 +414,35 @@ inline void saveOption(bool remove) {
     p.dashboard = checked(232);
     p.highlight = checked(233);
     p.input = checked(234);
-    DWORD_PTR mask;
+    p.ansi = checked(235);
+    DWORD_PTR bits = 0;
+    for (int k = 0; k < 64; k++)
+        if (checked(300 + k))
+            bits |= DWORD_PTR(1) << k;
+    if (bits) {
+        std::wostringstream mask;
+        mask << std::hex << bits;
+        p.affinity = mask.str();
+    }
     if (remove) {
         if (editing < 0 || running(editing) ||
             MessageBoxW(options, L"Remove this profile? The script file stays on disk.",
                         L"Remove profile", MB_YESNO | MB_DEFBUTTON2) != IDYES)
             return;
     } else {
-        if (!p.valid() || !fs::path(p.path).is_absolute() ||
+        auto code = value(opt(213));
+        if (!code.empty() && code.front() == '#')
+            code.erase(0, 1);
+        if (code.size() != 6 || code.find_first_not_of(L"0123456789abcdefABCDEF") != wstring::npos)
+            return warn(options, L"Use six hex digits, e.g. #63DDB9.");
+        p.color = wcstoul(code.c_str(), nullptr, 16);
+        DWORD_PTR mask;
+        if (!p.valid() || number(208) < 8192 || !fs::path(p.path).is_absolute() ||
             (!p.dir.empty() && !fs::path(p.dir).is_absolute()))
-            return warn(options, L"Enter a name and absolute file path. Check the interpreter, "
-                                 L"folder, history (8-512), font (7-32) and timeout (1-120).");
+            return warn(options, L"Check the name, absolute path, folder, interpreter, history, "
+                                 L"font (7–32) and timeout (1–120 s).");
         if (!p.mask(mask))
-            return warn(options, L"Use a nonzero hexadecimal mask of available CPUs, e.g. 3 for "
-                                 L"CPU 0 and 1, or leave empty.");
+            return warn(options, L"Choose available CPUs or click Auto.");
         if (editing < 0 && profiles.size() >= 64)
             return warn(options, L"Maximum 64 profiles.");
     }
@@ -252,17 +453,20 @@ inline void saveOption(bool remove) {
         copy.push_back(p);
     else
         copy[editing] = p;
-    if (!save(settingsPath(), copy, checked(235)))
-        return warn(options, L"Unable to save settings. Check the Local AppData folder.");
-    minimized = checked(235);
+    if (!save(settingsPath(), copy, minimized))
+        return warn(options, L"Unable to save settings.");
     profiles.swap(copy);
-    commitProfile(editing, p, remove);
     DestroyWindow(options);
+    commitProfile(editing, p, remove);
 }
 inline LRESULT CALLBACK settingsProc(HWND w, UINT m, WPARAM a, LPARAM b) {
     switch (m) {
     case WM_CREATE:
-        buildSettings(w);
+        options = w;
+        if (manager)
+            managerForm();
+        else
+            editorForm();
         return 0;
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
@@ -273,18 +477,38 @@ inline LRESULT CALLBACK settingsProc(HWND w, UINT m, WPARAM a, LPARAM b) {
         return TRUE;
     case WM_COMMAND: {
         int id = LOWORD(a);
-        if (id == 200 && HIWORD(a) == CBN_SELCHANGE)
-            fill(choice(200) - 1);
-        else if (id == 217)
-            browse(false);
-        else if (id == 221)
-            browse(true);
-        else if (id >= 230 && id <= 235)
-            check(id, !checked(id));
-        else if (id == IDCANCEL)
+        if (id == 213 && HIWORD(a) == EN_CHANGE)
+            swatch();
+        if (HIWORD(a) != BN_CLICKED)
+            return 0;
+        if (id == IDCANCEL)
             DestroyWindow(w);
-        else if (id == IDOK || id == 220)
-            saveOption(id == 220);
+        else if (id == IDOK) {
+            if (manager)
+                saveManager();
+            else
+                saveOption(false);
+        } else if (id == 220)
+            saveOption(true);
+        else if (id == 217 || id == 221)
+            browse(id == 221);
+        else if (id == 222) {
+            do {
+                cpuPage = (cpuPage + 1) % 4;
+            } while (!((allowed >> (cpuPage * 16)) & 65535));
+            cores();
+        } else if (id == 223) {
+            for (int k = 0; k < 64; k++)
+                check(300 + k, false);
+        } else if (id == 224)
+            toggleAdvanced();
+        else if (id == 260)
+            ShellExecuteW(w, L"open", settingsPath().parent_path().c_str(), nullptr, nullptr,
+                          SW_SHOW);
+        else if ((id >= 230 && id <= 249) || (id >= 300 && id < 364))
+            check(id, !checked(id));
+        else if (id >= 400 && id < 412)
+            SetWindowTextW(opt(213), hex(swatches[id - 400]).c_str());
         return 0;
     }
     case WM_CLOSE:
@@ -302,15 +526,21 @@ inline void showSettings(int index) {
     if (options)
         return;
     editing = index;
-    RECT r{0, 0, 720, 552};
-    DWORD style = WS_CAPTION | WS_SYSMENU | WS_POPUP | WS_VISIBLE;
+    manager = index == -2;
+    advanced = false;
+    RECT r{0, 0, 808, 569};
+    DWORD style = WS_CAPTION | WS_SYSMENU | WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN;
     AdjustWindowRect(&r, style, FALSE);
-    RECT area;
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(MonitorFromWindow(mainWindow, MONITOR_DEFAULTTONEAREST), &mi);
+    auto area = mi.rcWork;
     EnableWindow(mainWindow, FALSE);
-    if (!CreateWindowW(L"SVM.Settings", L"Settings   /   Script View Manager", style,
-                       (area.right + area.left - 720) / 2,
-                       std::max(0L, (area.bottom + area.top - 590) / 2), r.right - r.left,
+    if (!CreateWindowW(L"SVM.Settings",
+                       manager       ? L"Manager settings"
+                       : editing < 0 ? L"Add script"
+                                     : L"Edit script",
+                       style, (area.right + area.left - 808) / 2,
+                       std::max(area.top, (area.bottom + area.top - 605) / 2), r.right - r.left,
                        r.bottom - r.top, mainWindow, nullptr, GetModuleHandleW(nullptr), nullptr))
         EnableWindow(mainWindow, TRUE);
 }
