@@ -1,4 +1,4 @@
-"""desktop.py 1.0.0 | Exercise a clean, disposable Windows CI desktop only.
+"""desktop.py 1.1.0 | Exercise a clean, disposable Windows CI desktop only.
 
 Never replace user settings. Simulate 15 autostart profiles and measure only
 the manager after startup. This is a smoke test, not a Windows 8.1 benchmark.
@@ -71,7 +71,7 @@ def snapshot(hwnd, name):
     gdi.SelectObject(mem, old)
     data = c.create_string_buffer(width * height * 4)
     header = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 32, 0, len(data), 0, 0, 0, 0)
-    assert gdi.GetDIBits(mem, bmp, 0, height, data, header, 0)
+    assert gdi.GetDIBits(mem, bmp, 0, height, data, c.create_string_buffer(header), 0)
     Path(name + ".bmp").write_bytes(struct.pack("<2sIII", b"BM", 54 + len(data), 0, 54) + header + data.raw)
     gdi.DeleteObject(bmp)
     gdi.DeleteDC(mem)
@@ -119,7 +119,7 @@ try:
     assert "Private" in text(112) and "PID " not in text(112), text(112)
     click(105)
     settings = user.FindWindowW("SVM.Settings", None)
-    send(settings, 273, 244, 0)
+    send(settings, 273, 248, 0)
     send(settings, 273, 1, 0)
     before = text(112).split("PID ")[1].split()[0]
     click(102)
