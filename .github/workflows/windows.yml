@@ -6,6 +6,9 @@ jobs:
   windows:
     runs-on: windows-2022
     timeout-minutes: 10
+    outputs:
+      artifact: ${{ steps.package.outputs.artifact-id }}
+      digest: ${{ steps.package.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,10 +41,51 @@ jobs:
         with:
           name: UI-checks
           path: '*.bmp'
+      - name: Include setup guide and sample
+        shell: pwsh
+        run: |
+          Copy-Item README.md build/
+          New-Item -ItemType Directory -Path build/tests -Force
+          Copy-Item tests/probe.py build/tests/
       - uses: actions/upload-artifact@v4
+        id: package
         with:
+          if-no-files-found: error
           name: ScriptViewManager-x64
           path: |
             build/ScriptViewManager.exe
             build/bridge.py
             build/vendor/
+            build/README.md
+            build/tests/probe.py
+  release:
+    needs: windows
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    concurrency: script-view-release
+    steps:
+      - name: Publish the tested artifact without repacking
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT_ID: ${{ needs.windows.outputs.artifact }}
+          SHA256: ${{ needs.windows.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "A newer main commit exists. Skipping stale release."
+            exit 0
+          fi
+          zip=ScriptViewManager-win64.zip
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > "$zip"
+          echo "${SHA256#sha256:}  $zip" | sha256sum --check
+          tag="v1.1.0"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            tag="build-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          fi
+          gh release create "$tag" "$zip" --target "$GITHUB_SHA" --latest \
+            --title "Script View Manager $tag · Windows x64" \
+            --notes "Extract the full ZIP, keeping bridge.py and vendor beside the executable. Existing profiles are read automatically. For Python dashboards use Line input with ANSI adapter and Dashboard clears. Built and tested on Windows Server 2022. SHA-256: ${SHA256#sha256:}."

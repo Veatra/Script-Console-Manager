@@ -1,4 +1,4 @@
-// windows.cpp 1.0.0 | Real detached child and profile tests with synthetic data.
+// windows.cpp 1.1.0 | Real detached child and profile tests with synthetic data.
 #include "../src/process.hpp"
 #include <cassert>
 #include <iostream>
@@ -28,7 +28,7 @@ int wmain(int argc, wchar_t **argv) {
     p.name = L"Testing \u03bb";
     p.path = argv[1];
     p.python = argv[2];
-    p.args = L"\"two words\"";
+    p.args = L"colors \"two words\"";
     p.priority = 1;
     auto config = fs::path(folder()) / L"roundtrip.txt";
     assert(save(config, {p}, true));
@@ -50,6 +50,15 @@ int wmain(int argc, wchar_t **argv) {
     assert(b.start(nullptr, p).empty());
     until(b, "Press M");
     until(a, "Orange");
+    until(a, "GREEN");
+    {
+        std::lock_guard<std::mutex> guard(a.lock);
+        bool hasGreen = false;
+        for (auto &row : a.screen.lines)
+            if (!row.empty() && row.front().ch == 'G' && row.front().style.fg == palette(10))
+                hasGreen = true;
+        assert(hasGreen);
+    }
     assert(GetPriorityClass(a.process) == BELOW_NORMAL_PRIORITY_CLASS);
     DWORD_PTR affinity;
     assert(GetProcessAffinityMask(a.process, &affinity, &system) &&

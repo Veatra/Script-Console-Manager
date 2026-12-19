@@ -89,7 +89,7 @@ def sample():
 
 profiles = ["SVM1 0 15"]
 for i in range(15):
-    args = "keys" if i == 1 else "retry" if i == 2 else "flood" if i == 3 else ""
+    args = "colors" if i == 0 else "keys" if i == 1 else "retry" if i == 2 else "flood" if i == 3 else ""
     strings = [f"Test {i}", str(Path(__file__).with_name("probe.py").resolve()),
                args, "", sys.executable, "", "q" if i == 1 else "quit"]
     profiles.append(" ".join(json.dumps(s, ensure_ascii=False) for s in strings)
@@ -123,8 +123,8 @@ try:
     send(settings, 273, 1, 0)
     before = text(112).split("PID ")[1].split()[0]
     click(102)
-    wait(lambda: "PID " in text(112) and f"PID {before} " not in text(112)
-         and "Orange" in text(120), "graceful restart")
+    wait(lambda: "PID " in text(112) and text(112).split("PID ")[1].split()[0] != before
+         and "GREEN" in text(120), "graceful restart")
     click(105)
     wait(lambda: user.FindWindowW("SVM.Settings", None), "settings")
     settings = user.FindWindowW("SVM.Settings", None)
@@ -140,7 +140,18 @@ try:
         pane, entry, button, status = rects
         assert pane.bottom < entry.top == button.top and entry.right < button.left
         assert status.right < entry.left and button.right < width
+    assert "GREEN" in text(120)
     snapshot(window, "manager")
+    needle = c.create_unicode_buffer("Orange")
+    send(control(109), 12, 0, c.addressof(needle))
+    for direction in (107, 114):
+        click(direction)
+        assert "Paused" in text(112)
+        snapshot(control(120), "match")
+        # At least one contiguous strip of the amber match background.
+        assert bytes.fromhex("7ac0e800") * 4 in Path("match.bmp").read_bytes()
+        click(116)
+        assert "Paused" not in text(112)
     click(113)
     settings = user.FindWindowW("SVM.Settings", None)
     assert settings and not user.IsWindowVisible(w.HWND(user.GetDlgItem(settings, 207)))

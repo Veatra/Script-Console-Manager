@@ -132,7 +132,7 @@ void render() {
     if (!s || !s->run) {
         view.message(s ? s->state
                        : L"Add a script to get started.\n\nChoose a script and interpreter, save "
-                         L"the profile, then press Start.");
+                         L"the profile, then press Play.");
         return;
     }
     auto &run = *s->run;
@@ -380,8 +380,8 @@ void action(int id) {
 }
 LRESULT CALLBACK searchProc(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR, DWORD_PTR) {
     auto result = DefSubclassProc(w, m, a, b);
-    if (m == WM_PAINT && GetWindowTextLengthW(w) == 0 && GetFocus() != w) {
-        auto dc = GetDC(w);
+    if ((m == WM_PAINT || m == WM_PRINTCLIENT) && GetWindowTextLengthW(w) == 0 && GetFocus() != w) {
+        auto dc = m == WM_PAINT ? GetDC(w) : (HDC)a;
         auto old = SelectObject(dc, smallFont);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(119, 134, 152));
@@ -390,7 +390,8 @@ LRESULT CALLBACK searchProc(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR, DWORD_
         r.left += 5;
         DrawTextW(dc, L"Search...", -1, &r, DT_SINGLELINE | DT_VCENTER);
         SelectObject(dc, old);
-        ReleaseDC(w, dc);
+        if (m == WM_PAINT)
+            ReleaseDC(w, dc);
     }
     if (m == WM_SETFOCUS || m == WM_KILLFOCUS)
         InvalidateRect(w, nullptr, TRUE);
@@ -491,6 +492,9 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     case WM_CREATE:
         init(w);
         return 0;
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL:
+        return SendMessageW(output, m, a, b);
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
         return colors(m, a);

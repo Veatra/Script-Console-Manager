@@ -1,4 +1,4 @@
-"""probe.py 1.0.0 | Local input, display and failure probe, no network."""
+"""probe.py 1.1.0 | Local input, display and failure probe, no network."""
 import os
 import sys
 import time
@@ -12,6 +12,12 @@ if "retry" in sys.argv:
         sys.exit(7)
     marker.unlink()
     print("RECOVERED")
+if "colors" in sys.argv:
+    # Matches scripts that opt out of color on non-TTY output.
+    assert sys.stdout.isatty()
+    import colorama
+    colorama.init(autoreset=False)
+    print(colorama.Fore.LIGHTGREEN_EX + "GREEN" + colorama.Style.RESET_ALL)
 if "fail" in sys.argv:
     sys.exit(7)
 if "flood" in sys.argv:
