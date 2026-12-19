@@ -382,7 +382,7 @@ LRESULT CALLBACK searchProc(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR, DWORD_
     auto result = DefSubclassProc(w, m, a, b);
     if (m == WM_PAINT && GetWindowTextLengthW(w) == 0 && GetFocus() != w) {
         auto dc = GetDC(w);
-        auto old = SelectObject(dc, small);
+        auto old = SelectObject(dc, smallFont);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(119, 134, 152));
         RECT r;
@@ -400,7 +400,7 @@ void init(HWND w) {
     mainWindow = w;
     auto caption = [&](const wchar_t *t, int y) {
         auto c = control(w, L"STATIC", t, -1, 8, y, 82, 22, SS_CENTERIMAGE);
-        SendMessageW(c, WM_SETFONT, (WPARAM)small, FALSE);
+        SendMessageW(c, WM_SETFONT, (WPARAM)smallFont, FALSE);
     };
     auto tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP,
                                CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, w,
@@ -427,7 +427,7 @@ void init(HWND w) {
     button(w, L"Copy all", CopyAll, 5, 184, 85, 26);
     button(w, L"Latest", Latest, 5, 214, 85, 26);
     findBox = edit(w, 109, 5, 254, 85);
-    SendMessageW(findBox, WM_SETFONT, (WPARAM)small, FALSE);
+    SendMessageW(findBox, WM_SETFONT, (WPARAM)smallFont, FALSE);
     button(w, L"Previous", Earlier, 5, 282, 85, 26);
     button(w, L"Next", Find, 5, 312, 85, 26);
     button(w, L"<", Prev, 5, 346, 41, 26);
@@ -478,7 +478,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     }
     case WM_GETMINMAXINFO: {
         auto info = (MINMAXINFO *)b;
-        MONITORINFO mi{sizeof(mi)};
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
         GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi);
         info->ptMaxPosition = {mi.rcWork.left - mi.rcMonitor.left,
                                mi.rcWork.top - mi.rcMonitor.top};
@@ -499,7 +500,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             auto r = d.rcItem;
             paint(d.hDC, r, field);
             InflateRect(&r, -5, -5);
-            SelectObject(d.hDC, small);
+            SelectObject(d.hDC, smallFont);
             SetBkMode(d.hDC, TRANSPARENT);
             SetTextColor(d.hDC, fg);
             auto text = value(d.hwndItem);
@@ -520,16 +521,22 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     }
     case WM_SIZE:
         if (output) {
+            static bool restoring = false;
             if (a != SIZE_MINIMIZED) {
                 layout();
-                if (IsWindowVisible(w) && selected() && selected()->run && selected()->run->dirty)
+                if (restoring) {
+                    restoring = false;
                     changes();
+                    render();
+                }
                 if (auto s = selected())
                     s->unread = false;
                 status();
                 view.update();
-            } else
+            } else {
+                restoring = true;
                 KillTimer(w, 3);
+            }
         }
         return 0;
     case WM_COMMAND:
@@ -663,8 +670,8 @@ int app(HINSTANCE instance) {
         return CreateFontW(-15, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY,
                            0, L"Segoe UI");
     };
-    small = CreateFontW(-13, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY,
-                        0, L"Segoe UI");
+    smallFont = CreateFontW(-13, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                            CLEARTYPE_QUALITY, 0, L"Segoe UI");
     font = makeFont(FW_NORMAL);
     heavy = makeFont(FW_SEMIBOLD);
     WNDCLASSW c{};

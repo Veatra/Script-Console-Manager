@@ -9,7 +9,7 @@ constexpr COLORREF bg = RGB(23, 28, 36), panel = RGB(34, 41, 52), field = RGB(16
                    fg = RGB(219, 228, 240), muted = RGB(158, 174, 197), accent = RGB(99, 221, 185),
                    danger = RGB(255, 136, 146);
 inline HBRUSH back, editor;
-inline HFONT font, heavy, small;
+inline HFONT font, heavy, smallFont;
 inline COLORREF rgb(unsigned n) { return RGB(n >> 16, n >> 8 & 255, n & 255); }
 constexpr unsigned swatches[] = {0x63ddb9, 0x93d97d, 0xc0d987, 0xf5cd78, 0xf6a26b, 0xf48788,
                                  0xe68ebb, 0xc2a0f4, 0x9caaff, 0x78bafb, 0x6ad4e4, 0xaabbd0};
@@ -130,7 +130,7 @@ inline void drawButton(DRAWITEMSTRUCT &d, bool chosen = false, COLORREF dot = 0,
     if (d.CtlID == 122 || d.CtlID == 123 || d.CtlID == 124)
         paint(dc, r, d.CtlID == 124 && (d.itemState & ODS_SELECTED) ? danger : bg);
     if (d.CtlID >= 103 && d.CtlID <= 119)
-        SelectObject(dc, small);
+        SelectObject(dc, smallFont);
     if (chosen || unread)
         paint(dc, {0, r.bottom - 3, r.right, r.bottom},
               chosen ? rgb(profiles[d.CtlID - 500].color) : RGB(245, 193, 111));
@@ -311,7 +311,8 @@ inline void toggleAdvanced() {
     GetWindowRect(options, &r);
     GetClientRect(options, &client);
     int height = (advanced ? 667 : 569) + r.bottom - r.top - client.bottom;
-    MONITORINFO mi{sizeof(mi)};
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
     GetMonitorInfoW(MonitorFromWindow(options, MONITOR_DEFAULTTONEAREST), &mi);
     SetWindowPos(options, nullptr, r.left,
                  std::max(mi.rcWork.top, std::min(r.top, mi.rcWork.bottom - height)),
@@ -531,7 +532,8 @@ inline void showSettings(int index) {
     RECT r{0, 0, 808, 569};
     DWORD style = WS_CAPTION | WS_SYSMENU | WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN;
     AdjustWindowRect(&r, style, FALSE);
-    MONITORINFO mi{sizeof(mi)};
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
     GetMonitorInfoW(MonitorFromWindow(mainWindow, MONITOR_DEFAULTTONEAREST), &mi);
     auto area = mi.rcWork;
     EnableWindow(mainWindow, FALSE);
