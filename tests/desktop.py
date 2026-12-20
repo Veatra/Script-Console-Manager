@@ -1,4 +1,4 @@
-"""desktop.py 1.1.0 | Exercise a clean, disposable Windows CI desktop only.
+"""desktop.py 1.2.0 | Exercise a clean, disposable Windows CI desktop only.
 
 Never replace user settings. Simulate 15 autostart profiles and measure only
 the manager after startup. This is a smoke test, not a Windows 8.1 benchmark.
@@ -13,8 +13,8 @@ import sys
 import time
 
 assert os.environ.get("GITHUB_ACTIONS") == "true"
-folder = Path(os.environ["LOCALAPPDATA"]) / "ScriptViewManager"
-config = folder / "profiles.txt"
+folder = Path("build")
+config = folder / "config.toml"
 assert not config.exists() and not (folder / "session.lock").exists()
 folder.mkdir(exist_ok=True)
 user = c.WinDLL("user32")
@@ -87,13 +87,15 @@ def sample():
     return json.loads(values)
 
 
-profiles = ["SVM1 0 15"]
+profiles = ["[manager]", "startup_delay_ms = 25", "[defaults]", "history_kib = 128"]
 for i in range(15):
     args = "colors" if i == 0 else "keys" if i == 1 else "retry" if i == 2 else "flood" if i == 3 else ""
-    strings = [f"Test {i}", str(Path(__file__).with_name("probe.py").resolve()),
-               args, "", sys.executable, "", "q" if i == 1 else "quit"]
-    profiles.append(" ".join(json.dumps(s, ensure_ascii=False) for s in strings)
-                    + f" {int(i == 1)} 2 32 11 8 1 {int(i == 2)} {int(i == 1)} 1 1")
+    fields = dict(name=f"Test {i}", path=str(Path(__file__).with_name("probe.py").resolve()),
+                  arguments=args, interpreter=sys.executable, stop_command="q" if i == 1 else "quit",
+                  input="key" if i == 1 else "line", display="dashboard" if i == 1 else "log",
+                  restart_on_failure=i == 2)
+    profiles.append("[[scripts]]")
+    profiles.extend(f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in fields.items())
 with config.open("x", encoding="utf-8") as file:
     file.write("\n".join(profiles))
 app = subprocess.Popen([r"build\ScriptViewManager.exe"])
@@ -155,15 +157,24 @@ try:
     click(113)
     settings = user.FindWindowW("SVM.Settings", None)
     assert settings and not user.IsWindowVisible(w.HWND(user.GetDlgItem(settings, 207)))
-    send(settings, 273, 224, 0)
+    send(settings, 273, 225, 0)
     assert user.IsWindowVisible(w.HWND(user.GetDlgItem(settings, 207)))
+    snapshot(settings, "advanced")
+    send(settings, 273, 224, 0)
     snapshot(settings, "profile")
     send(settings, 273, 404, 0)
     send(settings, 273, 1, 0)
-    assert "f6a26b" in config.read_text(encoding="utf-8")
+    import tomllib
+    data = tomllib.loads(config.read_text(encoding="utf-8"))
+    assert data["scripts"][0]["tab_color"] == "f6a26b"
+    assert data["statistics"]["refresh_seconds"] == 300 and data["manager"]["output_batch_ms"] == 250
     click(105)
     settings = user.FindWindowW("SVM.Settings", None)
     snapshot(settings, "preferences")
+    send(settings, 273, 225, 0)
+    snapshot(settings, "output")
+    send(settings, 273, 226, 0)
+    snapshot(settings, "statistics")
     send(settings, 273, 2, 0)
     click(106)
     settings = user.FindWindowW("SVM.Settings", None)
@@ -184,7 +195,7 @@ try:
         click(500 + i)
         assert "PID " in text(112), text(112)
         click(101)
-        wait(lambda: "code 0" in text(112), f"stop {i}")
+        wait(lambda: "Exit 0" in text(112), f"stop {i}")
     send(window, 16, 0, 0)
     assert app.wait(timeout=10) == 0
     assert not (folder / "session.lock").exists()

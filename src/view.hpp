@@ -13,13 +13,39 @@ inline void freeze() {
         status();
     }
 }
+inline int background() {
+    constexpr int tones[] = {0, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48};
+    return tones[prefs.shade] * 0x10101;
+}
+// Only indexed ANSI colors and the terminal defaults are theme-dependent.
+inline int resolve(int v) {
+    if (v >= 0)
+        return v;
+    if (v == paper)
+        return background();
+    if (v == ink)
+        return prefs.palette == 0 ? 0xd6dfec : 0xf0f2f5;
+    constexpr int colors[][16] = {
+        {0x262b35, 0xf27781, 0x68d5a5, 0xecc673, 0x70aaff, 0xd590ed, 0x5ed5de, 0xd4d8e1, 0x8794a9,
+         0xff9096, 0x85ecb4, 0xffdc87, 0x94bfff, 0xe0b0ff, 0x96edff, 0xffffff},
+        {0x414650, 0xff5663, 0x30dd82, 0xffbd3d, 0x559dff, 0xe06bff, 0x25dcea, 0xd6deeb, 0x939daa,
+         0xff8087, 0x62ff97, 0xffe252, 0x82bbff, 0xf99cff, 0x77faff, 0xffffff},
+        {0x515966, 0xff7780, 0x63eb8c, 0xffcd65, 0x78baff, 0xf08bff, 0x51e9ec, 0xe8ecf1, 0xa2adba,
+         0xffa3ae, 0xa0ffb3, 0xffef99, 0xb0d7ff, 0xfcbbff, 0xabfeff, 0xffffff},
+        {0x535353, 0xff5348, 0x00ff4b, 0xffbf00, 0x559aff, 0xff54ff, 0x00ffff, 0xf2f2f2, 0xbfbfbf,
+         0xff9080, 0xa1ff34, 0xffff00, 0x9bcfff, 0xff9aff, 0x99ffff, 0xffffff}};
+    return colors[prefs.palette][-16 - v];
+}
 struct View {
-    std::deque<Line> lines;
+    vector<Line> lines;
     vector<int> offsets;
     int anchor = 0, caret = 0, left = 0, top = 0, maxCols = 0, total = 0;
     int cols = 1, rows = 1, width = 0, height = 0, cw = 8, ch = 18, points = 0;
     int drag = 0, grab = 0, wheel = 0;
     bool match = false, highlight = true;
+    uint64_t first = 0;
+    vector<int> matches;
+    int matchLength = 0;
     HFONT faces[16]{};
     void setFont(int n) {
         if (points == n)
@@ -28,9 +54,10 @@ struct View {
         for (int k = 0; k < 16; k++) {
             if (faces[k])
                 DeleteObject(faces[k]);
-            faces[k] = CreateFontW(-MulDiv(n, 96, 72), 0, 0, 0, k & 1 ? FW_BOLD : FW_NORMAL, k & 2,
-                                   k & 4, k & 8, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY,
-                                   FIXED_PITCH, L"Consolas");
+            faces[k] = CreateFontW(-MulDiv(n, 96, 72), 0, 0, 0,
+                                   (prefs.bold || (k & 1)) ? FW_BOLD : FW_NORMAL, k & 2, k & 4,
+                                   k & 8, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH,
+                                   installed[faceIndex()].c_str());
         }
         auto dc = GetDC(output);
         auto old = SelectObject(dc, faces[0]);
@@ -55,7 +82,11 @@ struct View {
         top = std::clamp(top, 0, extent(false));
         InvalidateRect(output, nullptr, FALSE);
     }
-    void show(std::deque<Line> data, int size, bool errors, bool follow) {
+    void show(vector<Line> data, int size, bool errors, bool follow, uint64_t start = 0) {
+        if (!follow && start >= first)
+            top -= int(std::min<uint64_t>(top, start - first));
+        first = start;
+        matches.clear();
         lines = std::move(data);
         highlight = errors;
         setFont(size);
@@ -74,14 +105,10 @@ struct View {
             top = extent(false);
     }
     void message(const wstring &text) {
-        std::deque<Line> data(1);
-        for (auto c : text)
-            if (c == '\n')
-                data.emplace_back();
-            else if (c != '\r')
-                data.back().push_back({char32_t(c), {}});
+        Screen temp;
+        temp.feed(utf8(text));
         left = top = 0;
-        show(std::move(data), 11, false, false);
+        show(temp.snapshot(), 11, false, false);
     }
     static void append(wstring &s, unsigned c) {
         if (c <= 65535)
@@ -101,7 +128,7 @@ struct View {
             if (end < a)
                 continue;
             for (int j = std::max(a, start); j < std::min(end, b); ++j)
-                append(s, lines[i][j - start].ch);
+                append(s, lines[i].character(j - start));
             if (end < b)
                 s += L"\r\n";
         }
@@ -140,10 +167,14 @@ struct View {
             needle += fold(c);
         }
         for (auto &line : lines) {
-            for (auto &cell : line)
-                hay += fold(cell.ch);
+            for (size_t j = 0; j < line.size(); j++)
+                hay += fold(line.character(j));
             hay += '\n';
         }
+        matches.clear();
+        matchLength = int(needle.size());
+        for (size_t j = 0; (j = hay.find(needle, j)) != hay.npos; j += needle.size())
+            matches.push_back(int(j));
         auto pos = prev ? hay.rfind(needle, size_t(std::min(anchor, caret)) - 1)
                         : hay.find(needle, std::max(anchor, caret));
         if (pos == hay.npos)
@@ -203,7 +234,6 @@ struct View {
         SetCapture(output);
         bool h = y >= height - 10 && extent(true);
         if (h || (x >= width - 10 && extent(false))) {
-            freeze();
             drag = h ? 3 : 2;
             auto r = thumb(h);
             int a = h ? r.left : r.top, b = h ? r.right : r.bottom, v = h ? x : y;
@@ -217,7 +247,7 @@ struct View {
         }
     }
     void draw(HDC dc) const {
-        paint(dc, {0, 0, width, height}, field);
+        paint(dc, {0, 0, width, height}, rgb(background()));
         SetBkMode(dc, TRANSPARENT);
         auto old = SelectObject(dc, faces[0]);
         for (int i = top; i < std::min(int(lines.size()), top + rows); ++i) {
@@ -225,10 +255,9 @@ struct View {
             int y = 4 + (i - top) * ch;
             string prefix;
             if (highlight)
-                for (auto &cell : line) {
-                    if (prefix.size() >= 180)
-                        break;
-                    prefix += cell.ch < 128 ? char(cell.ch) : ' ';
+                for (size_t j = 0; j < std::min<size_t>(180, line.size()); j++) {
+                    auto c = line.character(j);
+                    prefix += c < 128 ? char(c) : ' ';
                 }
             bool error = prefix.find("ERROR") != string::npos ||
                          prefix.find("Traceback (") != string::npos ||
@@ -239,6 +268,13 @@ struct View {
                 if (error && s.fg == ink)
                     s.fg = 0xff858d;
                 int p = offsets[i] + j;
+                if (!matches.empty()) {
+                    auto it = std::upper_bound(matches.begin(), matches.end(), p);
+                    if (it != matches.begin() && p < *std::prev(it) + matchLength) {
+                        s.bg = 0x735220;
+                        s.fg = 0xffefaf;
+                    }
+                }
                 if (p >= std::min(anchor, caret) && p < std::max(anchor, caret)) {
                     s.bg = match ? 0xe8c07a : 0x65ceba;
                     s.fg = 0x0e1c22;
@@ -252,7 +288,7 @@ struct View {
                 wstring run;
                 bool unicode = false;
                 do {
-                    auto c = line[j++].ch;
+                    auto c = line.character(j++);
                     append(run, c);
                     unicode |= c >= 128;
                     if (j == end)
@@ -264,19 +300,20 @@ struct View {
                 int x = 6 + (start - left) * cw;
                 RECT r{x, y, x + (j - start) * cw, y + ch};
                 if (s.bg != paper)
-                    paint(dc, r, rgb(s.bg));
+                    paint(dc, r, rgb(resolve(s.bg)));
                 SelectObject(dc, faces[s.flags & 15]);
-                SetTextColor(dc, rgb(s.fg));
+                SetTextColor(dc, rgb(resolve(s.fg)));
+                vector<int> advances(run.size(), cw);
                 SCRIPT_STRING_ANALYSIS analysis = nullptr;
                 if (unicode &&
                     SUCCEEDED(ScriptStringAnalyse(dc, run.data(), int(run.size()), 0, -1,
                                                   SSA_GLYPHS | SSA_FALLBACK, 0, nullptr, nullptr,
-                                                  nullptr, nullptr, nullptr, &analysis))) {
+                                                  advances.data(), nullptr, nullptr, &analysis))) {
                     ScriptStringOut(analysis, x, y + 1, ETO_CLIPPED, &r, 0, 0, FALSE);
                     ScriptStringFree(&analysis);
                 } else
                     ExtTextOutW(dc, x, y + 1, ETO_CLIPPED, &r, run.c_str(), UINT(run.size()),
-                                nullptr);
+                                advances.data());
             }
         }
         SelectObject(dc, old);
@@ -326,7 +363,7 @@ inline LRESULT CALLBACK viewProc(HWND w, UINT m, WPARAM a, LPARAM b) {
         if (output) {
             bool bottom = view.top == view.extent(false);
             view.update();
-            if (bottom && !paused && prefs.follow)
+            if (bottom && !paused && prefs.follow != Manual)
                 view.top = view.extent(false);
         }
         return 0;
@@ -359,7 +396,6 @@ inline LRESULT CALLBACK viewProc(HWND w, UINT m, WPARAM a, LPARAM b) {
         int delta = view.wheel / 120;
         view.wheel %= 120;
         if (delta) {
-            freeze();
             (horizontal ? view.left : view.top) +=
                 delta * prefs.wheel * (m == WM_MOUSEHWHEEL ? 1 : -1);
             view.update();
@@ -380,7 +416,6 @@ inline LRESULT CALLBACK viewProc(HWND w, UINT m, WPARAM a, LPARAM b) {
             return 0;
         }
         if (a >= VK_PRIOR && a <= VK_DOWN) {
-            freeze();
             if (a == VK_HOME)
                 view.top = 0;
             if (a == VK_END)

@@ -1,32 +1,71 @@
-// Script View Manager 1.0.0 | Streaming terminal subset and bounded history.
+// Script View Manager 1.2.0 | Streaming terminal subset and bounded history.
 // UTF-8 and control sequences can straddle pipe reads. Never dispatch OSC or
 // interpret child output as markup, window commands or clipboard operations.
 #pragma once
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
-#include <deque>
+#include <list>
+#include <memory>
 #include <map>
 #include <string>
 #include <vector>
 
 namespace svm {
 using std::string;
-constexpr int ink = 0xd6dfec, paper = 0x101419;
+constexpr int ink = -1, paper = -2;
 struct Style {
+    bool operator==(const Style &b) const { return fg == b.fg && bg == b.bg && flags == b.flags; }
     int fg = ink, bg = paper, flags = 0;
 };
 struct Cell {
     char32_t ch = ' ';
     Style style;
 };
-using Line = std::vector<Cell>;
+// Finalized rows share immutable storage with the UI snapshot. Keep only the
+// in-progress row mutable so carriage returns and erasures stay O(1) per cell.
+using Row = std::vector<Cell>;
+struct Line {
+    struct Span {
+        uint32_t first;
+        Style style;
+    };
+    struct Data {
+        std::vector<char32_t> text;
+        std::vector<Span> spans;
+    };
+    std::shared_ptr<const Data> data;
+    explicit Line(const Row &row) {
+        if (row.empty())
+            return;
+        auto d = std::make_shared<Data>();
+        d->text.reserve(row.size());
+        for (auto &c : row) {
+            if (d->spans.empty() || !(d->spans.back().style == c.style))
+                d->spans.push_back({uint32_t(d->text.size()), c.style});
+            d->text.push_back(c.ch);
+        }
+        data = std::move(d);
+    }
+    size_t size() const { return data ? data->text.size() : 0; }
+    char32_t character(size_t i) const { return data->text[i]; }
+    Cell operator[](size_t i) const {
+        auto it = std::upper_bound(data->spans.begin(), data->spans.end(), i,
+                                   [](size_t j, const Span &s) { return j < s.first; });
+        return {character(i), std::prev(it)->style};
+    }
+    // Include list links and an allowance for the shared control block.
+    size_t bytes() const {
+        return sizeof(Line) + 2 * sizeof(void *) +
+               (data ? sizeof(Data) + 32 + data->text.capacity() * sizeof(char32_t) +
+                           data->spans.capacity() * sizeof(Span)
+                     : 0);
+    }
+};
+
 inline int palette(int i) {
-    constexpr int table[] = {0x262b35, 0xf27781, 0x68d5a5, 0xecc673, 0x70aaff, 0xd590ed,
-                             0x5ed5de, 0xd4d8e1, 0x8794a9, 0xff9096, 0x85ecb4, 0xffdc87,
-                             0x94bfff, 0xe0b0ff, 0x96edff, 0xffffff};
     if (i < 16)
-        return table[i];
+        return -16 - i;
     if (i >= 232)
         return (8 + (i - 232) * 10) * 0x10101;
     i -= 16;
@@ -38,30 +77,40 @@ class Screen {
     Style pen;
     unsigned pending = 0, cp = 0, minCP = 0;
     string control;
-    size_t column = 0, cells = 0;
+    size_t column = 0, stored = 0;
     static constexpr size_t maxWidth = 8192;
+    std::list<Line> history;
+    Row row;
     void trim() {
-        while (lines.size() > 1 &&
-               (cells > limit || lines.size() > std::max<size_t>(64, limit / 24))) {
-            cells -= lines.front().size();
-            lines.pop_front();
+        while (!history.empty() && (bytes() > limit || history.size() >= lineLimit)) {
+            stored -= history.front().bytes();
+            history.pop_front();
+            ++first;
         }
     }
     void newline() {
-        lines.emplace_back();
+        history.emplace_back(row);
+        stored += history.back().bytes();
+        if (row.capacity() > 512)
+            Row{}.swap(row);
+        else
+            row.clear();
         column = 0;
         trim();
     }
     void put(char32_t c) {
-        if (column >= maxWidth)
+        if (column >= std::min(maxWidth, limit / sizeof(Cell)))
             newline();
-        auto &row = lines.back();
         if (column >= row.size()) {
-            cells += column + 1 - row.size();
+            bool grows = column >= row.capacity();
             row.resize(column + 1);
+            if (grows) {
+                if (row.capacity() * sizeof(Cell) > limit)
+                    Row(row).swap(row);
+                trim();
+            }
         }
         row[column++] = {c, pen};
-        trim();
     }
     void execute(char op) {
         std::vector<int> args(1);
@@ -86,13 +135,10 @@ class Screen {
         if (op == 'G')
             column = std::max(0, a - 1);
         if (op == 'K') {
-            auto &row = lines.back();
             if (a == 2) {
-                cells -= row.size();
-                Line{}.swap(row);
+                Row{}.swap(row);
                 column = 0;
             } else if (a == 0 && column < row.size()) {
-                cells -= row.size() - column;
                 row.resize(column);
                 if (row.capacity() > column * 4 + 128)
                     row.shrink_to_fit();
@@ -205,13 +251,22 @@ class Screen {
     }
 
   public:
-    std::deque<Line> lines{Line{}};
-    size_t limit = 65536;
+    size_t limit = 1024 * 1024, lineLimit = 16384;
+    uint64_t first = 0;
     bool dashboard = false;
+    size_t bytes() const { return stored + row.capacity() * sizeof(Cell); }
+    std::vector<Line> snapshot() const {
+        std::vector<Line> result;
+        result.reserve(history.size() + 1);
+        result.insert(result.end(), history.begin(), history.end());
+        result.emplace_back(row);
+        return result;
+    }
     void clearRows() {
-        lines.clear();
-        lines.emplace_back();
-        column = cells = 0;
+        first += history.size() + 1;
+        history.clear();
+        row.clear();
+        column = stored = 0;
     }
     void feed(const char *p, size_t n) {
         while (n--)
@@ -226,7 +281,9 @@ class Screen {
         pen = {};
     }
 };
-inline unsigned retryDelay(int failures) {
-    return failures >= 1 && failures <= 5 ? 2u << unsigned(failures - 1) : 0;
+inline unsigned retryDelay(int failures, unsigned base = 2, int attempts = 5) {
+    if (failures < 1 || failures > attempts)
+        return 0;
+    return unsigned(std::min<uint64_t>(86400, uint64_t(base) << std::min(failures - 1, 17)));
 }
 } // namespace svm
