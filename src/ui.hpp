@@ -9,7 +9,7 @@ constexpr COLORREF bg = RGB(23, 28, 36), panel = RGB(34, 41, 52), field = RGB(16
                    fg = RGB(219, 228, 240), muted = RGB(158, 174, 197), accent = RGB(99, 221, 185),
                    danger = RGB(255, 136, 146);
 inline HBRUSH back, editor;
-inline HFONT font, heavy, smallFont;
+inline HFONT font, heavy, smallFont, compactFont;
 inline COLORREF rgb(unsigned n) { return RGB(n >> 16, n >> 8 & 255, n & 255); }
 constexpr unsigned swatches[] = {0x63ddb9, 0x93d97d, 0xc0d987, 0xf5cd78, 0xf6a26b, 0xf48788,
                                  0xe68ebb, 0xc2a0f4, 0x9caaff, 0x78bafb, 0x6ad4e4, 0xaabbd0};
@@ -18,7 +18,7 @@ inline wstring hex(unsigned c) {
     swprintf_s(buf, 12, L"#%06X", c);
     return buf;
 }
-inline bool manager = false, advanced = false;
+inline bool manager = false;
 inline void iconShape(HDC dc, int id, COLORREF color, RECT r) {
     int x = r.right / 2, y = r.bottom / 2;
     auto brush = CreateSolidBrush(color);
@@ -137,10 +137,45 @@ inline void label(HWND p, const wchar_t *s, int x, int y, int w, int id = -1) {
     control(p, L"STATIC", s, id, x, y, w, 22,
             SS_CENTERIMAGE | SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS);
 }
+// Keep native dropdown navigation and accessibility. Paint only the
+// collapsed field ourselves so the selected text and arrow stay dark.
+inline LRESULT CALLBACK comboFrame(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR, DWORD_PTR) {
+    if (m != WM_PAINT && m != WM_PRINTCLIENT)
+        return DefSubclassProc(w, m, a, b);
+    PAINTSTRUCT ps{};
+    auto dc = m == WM_PAINT ? BeginPaint(w, &ps) : HDC(a);
+    RECT r;
+    GetClientRect(w, &r);
+    bool focus = GetFocus() == w;
+    paint(dc, r, focus ? accent : RGB(62, 74, 89));
+    InflateRect(&r, -1, -1);
+    paint(dc, r, field);
+    auto old = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, IsWindowEnabled(w) ? fg : muted);
+    auto label = value(w);
+    r.left += 6;
+    r.right -= 24;
+    DrawTextW(dc, label.c_str(), -1, &r,
+              DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    auto x = r.right + 11, y = r.bottom / 2;
+    auto pen = CreatePen(PS_SOLID, 1, muted);
+    auto saved = SelectObject(dc, pen);
+    MoveToEx(dc, x - 4, y - 2, nullptr);
+    LineTo(dc, x, y + 2);
+    LineTo(dc, x + 5, y - 3);
+    SelectObject(dc, saved);
+    DeleteObject(pen);
+    SelectObject(dc, old);
+    if (m == WM_PAINT)
+        EndPaint(w, &ps);
+    return 0;
+}
 inline HWND combo(HWND p, int id, int x, int y, int w,
                   std::initializer_list<const wchar_t *> choices) {
     HWND box =
         control(p, L"COMBOBOX", L"", id, x, y, w, 240, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL);
+    SetWindowSubclass(box, comboFrame, 1, 0);
     for (auto c : choices)
         SendMessageW(box, CB_ADDSTRING, 0, (LPARAM)c);
     return box;
@@ -462,8 +497,7 @@ inline void managerForm() {
     fieldRow(253, 423, 230, 365, L"Mouse wheel lines (1–20)", prefs.wheel);
     fieldRow(252, 20, 278, 365, L"Statistics refresh interval (s)", prefs.sample, 107);
     fieldRow(251, 423, 278, 365, L"Output batching (ms)", prefs.refresh, 107);
-    label(w, L"Drag tabs to reorder them. Startup order breaks ties using the tab order.", 20, 340,
-          760);
+    label(w, L"Drag tabs to reorder. Equal startup orders follow the tab order.", 20, 340, 760);
     label(w,
           L"Position, size and active tab are remembered automatically. Use the tab menu to quit.",
           20, 373, 760);
@@ -546,7 +580,8 @@ inline void saveManager() {
     n.defaults.points = number(255);
     n.close = choice(256);
     n.stagger = number(257);
-    n.face = installed.at(choice(258));
+    if (choice(258) >= 0)
+        n.face = installed[choice(258)];
     n.shade = choice(261);
     n.palette = choice(262);
     n.follow = choice(263);
@@ -727,7 +762,6 @@ inline void showSettings(int index) {
         return;
     editing = index;
     manager = index == -2;
-    advanced = false;
     RECT r{0, 0, 808, 569};
     DWORD style = WS_CAPTION | WS_SYSMENU | WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN;
     AdjustWindowRect(&r, style, FALSE);

@@ -11,6 +11,8 @@ struct Slot {
     bool live = false, stopping = false, relaunch = false, unread = false;
     Sample sample;
     unsigned restarts = 0;
+    wstring counters;
+    ULONGLONG sampleDue = 0;
     bool exited = false;
     DWORD lastCode = 0;
     int failures = 0;
@@ -46,8 +48,8 @@ void layout() {
     int width = r.right, height = r.bottom, n = int(slots.size());
     bool line =
         selected() && selected()->live && selected()->run->cfg.mode == Lines && prefs.showInput;
-    int available = std::max(100, width - 146 - 106 - 44);
-    int cols = std::max(2, available / 97);
+    int available = std::max(100, width - 146 - 106 - 12);
+    int cols = std::max(2, available / 90);
     perPage = cols * prefs.rows;
     pageFirst = active < 0 ? 0 : active / perPage * perPage;
     int count = std::min(n - pageFirst, perPage);
@@ -98,8 +100,18 @@ void status() {
                                          : L"Stop");
     setText(item(Pause), paused ? L"Resume" : L"Pause");
     wstring lineText = s ? s->state : L"Ready";
-    if (live && visible())
-        lineText += s->sample.read(*s->run, s->since);
+    if (live && visible()) {
+        auto now = GetTickCount64();
+        // Resizing and changing pause state also update the sidebar. Keep these
+        // notifications independent of expensive or infrequent measurements.
+        if (!s->sampleDue || now >= s->sampleDue) {
+            s->counters = s->sample.read(*s->run, s->since);
+            s->sampleDue = now + 1000ULL * prefs.sample;
+            SetTimer(mainWindow, 3, UINT(1000ULL * prefs.sample), nullptr);
+        }
+        lineText += s->counters;
+    } else
+        KillTimer(mainWindow, 3);
     if (s && prefs.restarts)
         lineText += L"\nRestarts " + to_wstring(s->restarts);
     if (s && s->exited && prefs.exitCode)
@@ -110,10 +122,6 @@ void status() {
         SetWindowTextW(item(Status), lineText.c_str());
         InvalidateRect(item(Status), nullptr, TRUE);
     }
-    if (live && visible())
-        SetTimer(mainWindow, 3, prefs.sample * 1000, nullptr);
-    else
-        KillTimer(mainWindow, 3);
 }
 void render() {
     if (!visible() || paused)
@@ -154,8 +162,12 @@ void choose(int i) {
     view.total = 0;
     active = i;
     paused = false;
-    if (auto s = selected())
+    if (auto s = selected()) {
+        s->sampleDue = 0;
         s->unread = false;
+        if (s->run)
+            s->run->dirty = false;
+    }
     SetWindowTextW(input, active < 0 ? L"" : slots[active].draft.c_str());
     layout();
     status();
@@ -184,9 +196,9 @@ void launch(int i, bool manual = true) {
     s.relaunch = s.stopping = false;
     if (manual)
         s.failures = 0;
-    if (s.run)
-        ++s.restarts;
+    bool repeat = bool(s.run);
     s.sample = {};
+    s.sampleDue = 0;
     if (i == active) {
         view.lines.clear();
         view.top = 0;
@@ -202,6 +214,8 @@ void launch(int i, bool manual = true) {
         error = L"Could not prepare launch. Check paths and environment.";
     }
     s.live = error.empty();
+    if (s.live && repeat)
+        ++s.restarts;
     s.since = GetTickCount64();
     s.state = s.live ? L"Running" : error;
     if (!s.live) {
@@ -222,6 +236,9 @@ void stop(int i, bool again) {
     s.retry = 0;
     if (!s.live) {
         s.state = L"Stopped";
+        if (i == active && !s.run)
+            render();
+        InvalidateRect(item(Tab + i), nullptr, FALSE);
         status();
         return;
     }
@@ -245,7 +262,8 @@ void stop(int i, bool again) {
     status();
 }
 void service() {
-    bool timed = false, live = false;
+    ULONGLONG nextWake = 0;
+    bool live = false;
     auto now = GetTickCount64();
     for (int i = 0; i < int(slots.size()); ++i) {
         auto &s = slots[i];
@@ -280,7 +298,7 @@ void service() {
         }
         if (s.deadline && now >= s.deadline) {
             s.deadline = 0;
-            s.state = L"Still running  /  force stop available";
+            s.state = L"Stop timed out";
             if (closing) {
                 closing = false;
                 EnableWindow(item(Add), TRUE);
@@ -290,13 +308,15 @@ void service() {
         }
         if (s.retry && now >= s.retry && !closing)
             launch(i, false);
-        timed |= bool(s.retry || s.deadline);
+        for (auto due : {s.retry, s.deadline})
+            if (due && (!nextWake || due < nextWake))
+                nextWake = due;
         live |= s.live;
     }
-    if (!timed)
+    if (!nextWake)
         KillTimer(mainWindow, 2);
     else
-        SetTimer(mainWindow, 2, 250, nullptr);
+        SetTimer(mainWindow, 2, UINT(nextWake > now ? nextWake - now : 1), nullptr);
     status();
     if (closing && !live)
         DestroyWindow(mainWindow);
@@ -305,6 +325,10 @@ void changes() {
     renderPending = false;
     for (int i = 0; i < int(slots.size()); ++i) {
         auto &s = slots[i];
+        // Once an inactive tab has an unread mark, leave dirty latched
+        // until selection. This avoids wakeups on every subsequent batch.
+        if (i != active && (!prefs.indicators || s.unread))
+            continue;
         if (!s.run || !s.run->dirty.exchange(false))
             continue;
         if (i == active && visible()) {
@@ -583,7 +607,7 @@ void overview() {
 void context(int i, POINT pt) {
     if (options || closing)
         return;
-    if (i >= 0)
+    if (i >= 0 && active != i)
         choose(i);
     HMENU menu = CreatePopupMenu();
     if (i >= 0) {
@@ -730,6 +754,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     }
     case WM_APP + 50:
         view.points = 0;
+        for (auto &s : slots)
+            s.sampleDue = 0;
         KillTimer(w, 1);
         renderPending = false;
         for (auto &s : slots)
@@ -806,6 +832,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             wstring line;
             int count = 1 + int(std::count(text.begin(), text.end(), L'\n'));
             int step = std::min(19, int((r.bottom - r.top) / count));
+            if (step < 15)
+                SelectObject(d.hDC, compactFont);
             r.top = r.bottom - count * step;
             int i = 0;
             while (std::getline(lines, line)) {
@@ -856,6 +884,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 layout();
                 if (restoring) {
                     restoring = false;
+                    if (auto s = selected())
+                        s->sampleDue = 0;
                     changes();
                     render();
                 }
@@ -896,8 +926,11 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             changes();
         } else if (a == 2)
             service();
-        else
+        else if (a == 3) {
+            if (auto s = selected())
+                s->sampleDue = 0;
             status();
+        }
         return 0;
     case WM_CLOSE: {
         if (options)
@@ -1026,6 +1059,8 @@ int app(HINSTANCE instance) {
     };
     smallFont = CreateFontW(-13, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
                             CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    compactFont = CreateFontW(-11, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                              CLEARTYPE_QUALITY, 0, L"Segoe UI");
     font = makeFont(FW_NORMAL);
     heavy = makeFont(FW_SEMIBOLD);
     WNDCLASSW c{};

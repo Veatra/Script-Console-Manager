@@ -132,7 +132,7 @@ try:
     settings = user.FindWindowW("SVM.Settings", None)
     send(settings, 273, 1, 0)
     wait(lambda: not user.FindWindowW("SVM.Settings", None), "save settings")
-    for width, height in [(650, 605), (1200, 710), (1060, 670)]:
+    for width, height in [(650, 605), (1200, 710), (996, 670)]:
         user.MoveWindow(w.HWND(window), 0, 0, width, height, True)
         rects = []
         for number in [120, 121, 108, 112]:
@@ -143,7 +143,21 @@ try:
         assert pane.bottom < entry.top == button.top and entry.right < button.left
         assert status.right < entry.left and button.right < width
     assert "GREEN" in text(120)
-    snapshot(window, "manager")
+    # Confirm that losing activation keeps the resize area inside the dark client.
+    for focused in (0, 1):
+        send(window, 0x86, focused, 0)
+        client, frame = w.RECT(), w.RECT()
+        assert user.GetClientRect(w.HWND(window), c.byref(client))
+        assert user.GetWindowRect(w.HWND(window), c.byref(frame))
+        assert frame.right - frame.left == client.right and frame.bottom - frame.top == client.bottom
+        snapshot(window, "manager" if focused else "inactive")
+    click(503)
+    send(control(120), 0x100, 0x24, 0)  # Home
+    assert "Paused" not in text(112)
+    line("while-scrolled")
+    wait(lambda: "ECHO while-scrolled" in text(120), "scrolling does not freeze collection")
+    send(control(120), 0x100, 0x23, 0)  # End
+    click(500)
     needle = c.create_unicode_buffer("Orange")
     send(control(109), 12, 0, c.addressof(needle))
     for direction in (107, 114):
@@ -161,7 +175,12 @@ try:
     assert user.IsWindowVisible(w.HWND(user.GetDlgItem(settings, 207)))
     snapshot(settings, "advanced")
     send(settings, 273, 224, 0)
+    if (os.cpu_count() or 0) <= 16:
+        assert not user.IsWindowVisible(w.HWND(user.GetDlgItem(settings, 222)))
+    send(settings, 273, 223, 0)
     snapshot(settings, "profile")
+    send(settings, 273, 228, 0)
+    send(settings, 273, 227, 0)
     send(settings, 273, 404, 0)
     send(settings, 273, 1, 0)
     import tomllib
@@ -175,7 +194,21 @@ try:
     snapshot(settings, "output")
     send(settings, 273, 226, 0)
     snapshot(settings, "statistics")
-    send(settings, 273, 2, 0)
+    for number in [245, 272, 273, 274, 276, 277, 278, 279, 280, 243]:
+        send(settings, 273, number, 0)
+    send(settings, 273, 1, 0)
+    assert all(key in text(112) for key in ["PeakWS", "Priv.WS", "CPU time", "Uptime", "I/O", "Mask", "Restarts 1"]), text(112)
+    snapshot(window, "allstats")
+    # Moving a live tab must move its process, input target and persisted profile together.
+    r = w.RECT()
+    assert user.GetWindowRect(w.HWND(control(500)), c.byref(r))
+    send(control(500), 0x201, 1, 10 | (10 << 16))
+    send(control(500), 0x202, 0, (r.right-r.left+12) | (10 << 16))
+    assert text(501) == "Test 0" and "GREEN" in text(120), text(501)
+    assert tomllib.loads(config.read_text(encoding="utf-8"))["scripts"][1]["name"] == "Test 0"
+    line("tab-moved")
+    wait(lambda: "ECHO tab-moved" in text(120), "moved tab input")
+
     click(106)
     settings = user.FindWindowW("SVM.Settings", None)
     for k in (230, 231):
@@ -190,15 +223,19 @@ try:
     elapsed = time.monotonic() - start
     print(f"Minimized 15 profiles / {elapsed:.1f} s / CPU delta {end-cpu:.5f} s / "
           f"working set {working / 2**20:.2f} MiB / private bytes {private / 2**20:.2f} MiB")
-    user.ShowWindow(w.HWND(window), 9)
+    # Exercise the tray restore path even on a CI host without Explorer.
+    send(window, 0x8000 + 61, 1, 0x202)
+    wait(lambda: user.IsWindowVisible(w.HWND(window)) and not user.IsIconic(w.HWND(window)), "restore")
     for i in range(15):
         click(500 + i)
         assert "PID " in text(112), text(112)
         click(101)
-        wait(lambda: "Exit 0" in text(112), f"stop {i}")
+        wait(lambda: "Exited" in text(112) and "Exit 0" in text(112), f"stop {i}")
     send(window, 16, 0, 0)
     assert app.wait(timeout=10) == 0
     assert not (folder / "session.lock").exists()
+    placement = (folder / "window.ini").read_text().split()
+    assert placement[4] == "14", placement
     print("Desktop checks passed")
 finally:
     if app.poll() is None:
