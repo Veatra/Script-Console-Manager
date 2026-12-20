@@ -1,10 +1,10 @@
-# Script View Manager 1.2.0
+# Script Console Manager 1.2.1
 
 A dark native Windows x64 application for watching several independent Python processes in one window. Each profile gets a tab, a bounded in-memory history and its own pipes. The left column controls the selected process. The manager never writes captured output to disk.
 
 ## Start here
 
-1. Download [the latest Windows x64 release](https://github.com/Veatra/Script-view-manager/releases/latest/download/ScriptViewManager-win64.zip), or build locally. Extract the complete ZIP into a trusted, writable folder. Keep **bridge.py** and the **vendor** directory beside **ScriptViewManager.exe**.
+1. Download [the latest Windows x64 release](https://github.com/Veatra/Script-Console-Manager/releases/latest/download/ScriptConsoleManager-win64.zip), or build locally. Extract the complete ZIP into a trusted, writable folder. Keep **bridge.py** and the **vendor** directory beside **ScriptConsoleManager.exe**.
 2. Launch the manager. Open **Add**, browse to a .py file and select the python.exe from its installation or virtual environment. Use the actual interpreter, not py.exe or pythonw.exe. The default python.exe is resolved through Windows executable search.
 3. Enter only the script arguments in **Arguments**. Quote values with spaces using Windows command-line rules. Leave the working directory blank to use the script's folder. Keep your original environment variables and dependencies available to the manager.
 4. Save, then click the play icon. New profiles default to **Start with manager** and **Restart on failure**. Disable retries for jobs with non-repeatable effects. **Settings → General → Start minimized** applies globally. This does not register Windows logon startup.
@@ -14,7 +14,7 @@ Use **Add** for a new profile and **Edit** for the selected tab. Click logical p
 
 ## Portable settings
 
-The first launch writes **config.toml** beside the executable. This release starts fresh. Previous AppData profiles stay untouched and are not imported. Save before switching profiles. Changes to a running profile apply on its next launch. The manager stores normal window bounds, maximization and tab index separately in **window.ini**. It uses **session.lock** to detect interrupted sessions.
+The first launch writes **config.toml** beside the executable. When updating from v1.2.0, keep your existing config.toml and window.ini beside the renamed executable. This release starts fresh. Previous AppData profiles stay untouched and are not imported. Save before switching profiles. Changes to a running profile apply on its next launch. The manager stores normal window bounds, maximization and tab index separately in **window.ini**. It uses **session.lock** to detect interrupted sessions.
 
 **General** controls the tray, startup delay, close behavior, optional unread marks and refresh intervals. The statistics default is 300 seconds, the maximum 900,000 seconds. Output batching defaults to 250 ms, the maximum is 900,000,000 ms. Windows can round very short timers up. Process exits and restarts have independent notifications. Minimized windows continue draining all pipes without sampling or repainting.
 
@@ -41,7 +41,7 @@ Selecting a tab focuses its input field or keyboard output pane. Type a line and
 
 Python modes use unbuffered output and UTF-8 standard streams by default. Direct mode bypasses the adapter. The other Python modes use runpy and a local interrupt watcher. With the ANSI adapter enabled (the default), the adapter also maps simple os.system("cls") calls to ANSI clears, suppresses console title commands, advertises a terminal on stdout and preserves Colorama escape codes. Use Direct mode if startup behavior or terminal detection causes problems. Global hooks belong to the script and can remain active on inactive tabs. Select **Disabled** input to prevent user forwarding. Stop commands are independent.
 
-For a Python CPU dashboard, select **Python / Line input**, **ANSI adapter** and **Dashboard**, save and restart the script. The adapter makes stdout and stderr report terminal support, preserves ANSI sequences, and offers the included Colorama 0.4.6 fallback if your environment lacks it. Direct mode bypasses this. Colorama is distributed with its license in vendor. The Python icon comes from the build interpreter. This independent project is not affiliated with the Python Software Foundation.
+For a Python CPU dashboard, select **Python / Line input**, **ANSI adapter** and **Dashboard**, save and restart the script. The adapter makes stdout and stderr report terminal support, preserves ANSI sequences, and offers the included Colorama 0.4.6 fallback if your environment lacks it. Direct mode bypasses this. Colorama is distributed with its license in vendor. The custom console icon combines a dark terminal with the blue and yellow Python mark adapted from Devicon. The Python logo is a trademark of the Python Software Foundation. This independent project is not affiliated with the Python Software Foundation.
 
 The visible-row renderer uses GDI and Uniscribe with fixed cell widths and system fallback. Installed fonts determine glyph and emoji coverage. Colors include ANSI 16, 256, and 24-bit RGB. Bold, italics, underline, strikethrough, backspace, carriage returns and basic line erasure are supported. Turn on **Dashboard** to discard earlier frames on ESC[2J or ESC[3J. Scripts can send ESC[H followed by ESC[2J before a replacement frame. No frame boundaries are guessed from timing. Terminal width queries use the script's fallback. Full cursor addressing, interactive CMD sessions, raw console API calls, arrow/function keys and color emoji fidelity are outside this version's scope.
 
@@ -109,7 +109,7 @@ Up to 64 profiles are supported. Unknown keys and invalid types stop loading bef
 
 Run **build.cmd test** from an x64 Visual Studio 2022 Native Tools prompt with CPython 3.12 on PATH. The application targets Windows 8.1 x64 and later. CI uses Windows Server 2022. Test the actual target before relying on unattended launches. The disposable desktop integration test requires a clean GitHub-hosted runner.
 
-The build extracts all resolutions of the original Python icon, verifies a pinned toml++ 3.4.0 single header (MIT) at build time, statically links the Microsoft runtime, and uses pip to install the pinned Colorama wheel into the portable vendor directory. No system-wide installation is needed. The release job publishes the original artifact ZIP after checking its digest. Only successful builds on main can publish. Pull requests have read-only permissions.
+The build uses the checked-in multi-resolution icon from assets/console.ico and verifies a pinned toml++ 3.4.0 single header (MIT) at build time, statically links the Microsoft runtime, and uses pip to install the pinned Colorama wheel into the portable vendor directory. No system-wide installation is needed. The release job publishes the original artifact ZIP after checking its digest. Only successful builds on main can publish. Pull requests have read-only permissions.
 
 The parser and backoff test also runs on Linux with `g++ -std=c++17 tests/screen.cpp -o screen && ./screen`.
 

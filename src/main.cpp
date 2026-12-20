@@ -1,4 +1,4 @@
-// Script View Manager 1.2.0 | Dark, tabbed Win32 viewer for independent processes.
+// Script Console Manager 1.2.1 | Dark, tabbed Win32 viewer for independent processes.
 // Only the UI thread changes slots. Worker messages carry no pointers so stale
 // notifications are harmless when a profile is removed or restarted.
 #include "view.hpp"
@@ -555,7 +555,7 @@ void tray(bool show) {
     ni.hIcon = (HICON)SendMessageW(mainWindow, WM_GETICON, ICON_SMALL, 0);
     if (!ni.hIcon)
         ni.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
-    wcscpy_s(ni.szTip, L"Script View Manager");
+    wcscpy_s(ni.szTip, L"Script Console Manager");
     if (show) {
         trayActive = Shell_NotifyIconW(NIM_ADD, &ni) != FALSE;
         if (trayActive)
@@ -946,7 +946,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             if (MessageBoxW(w,
                             L"Request shutdown of all running scripts and close? Minimize instead "
                             L"to keep collecting output.",
-                            L"Close Script View Manager",
+                            L"Close Script Console Manager",
                             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
                 return 0;
         }
@@ -1024,9 +1024,10 @@ bool keyboard(MSG &msg) {
 }
 int app(HINSTANCE instance) {
     Handle single;
+    // Keep the original mutex identity to prevent old and renamed builds running together.
     single.reset(CreateMutexW(nullptr, FALSE, L"Local\\ScriptViewManager.1"));
     if (!single || GetLastError() == ERROR_ALREADY_EXISTS) {
-        warn(nullptr, L"Script View Manager is already running or cannot obtain its session lock.");
+        warn(nullptr, L"Script Console Manager is already running or cannot obtain its session lock.");
         return 1;
     }
     if (!load(settingsPath(), profiles, minimized)) {
@@ -1091,7 +1092,7 @@ int app(HINSTANCE instance) {
         MonitorFromRect(&pos, MONITOR_DEFAULTTONULL);
     if (!remembered)
         zoom = false;
-    HWND w = CreateWindowW(c.lpszClassName, L"Script View Manager",
+    HWND w = CreateWindowW(c.lpszClassName, L"Script Console Manager",
                            WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX |
                                WS_CLIPCHILDREN,
                            std::max(0, (GetSystemMetrics(SM_CXSCREEN) - 1060) / 2),

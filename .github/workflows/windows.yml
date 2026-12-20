@@ -24,7 +24,7 @@ jobs:
       - name: Check window creation
         shell: pwsh
         run: |
-          $p = Start-Process .\build\ScriptViewManager.exe -PassThru
+          $p = Start-Process .\build\ScriptConsoleManager.exe -PassThru
           try {
             if (!$p.WaitForInputIdle(15000)) { throw "Window timed out" }
             $p.Refresh()
@@ -46,19 +46,21 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item README.md build/
+          Copy-Item assets/icon-license.txt build/
           New-Item -ItemType Directory -Path build/tests -Force
           Copy-Item tests/probe.py build/tests/
       - uses: actions/upload-artifact@v4
         id: package
         with:
           if-no-files-found: error
-          name: ScriptViewManager-x64
+          name: ScriptConsoleManager-x64
           path: |
-            build/ScriptViewManager.exe
+            build/ScriptConsoleManager.exe
             build/bridge.py
             build/vendor/
             build/README.md
             build/toml-license.txt
+            build/icon-license.txt
             build/tests/probe.py
   release:
     needs: windows
@@ -67,7 +69,7 @@ jobs:
     permissions:
       actions: read
       contents: write
-    concurrency: script-view-release
+    concurrency: script-console-release
     steps:
       - name: Publish the tested artifact without repacking
         env:
@@ -81,13 +83,13 @@ jobs:
             echo "A newer main commit exists. Skipping stale release."
             exit 0
           fi
-          zip=ScriptViewManager-win64.zip
+          zip=ScriptConsoleManager-win64.zip
           gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > "$zip"
           echo "${SHA256#sha256:}  $zip" | sha256sum --check
-          tag="v1.2.0"
+          tag="v1.2.1"
           if gh release view "$tag" > /dev/null 2>&1; then
             tag="build-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
           fi
           gh release create "$tag" "$zip" --target "$GITHUB_SHA" --latest \
-            --title "Script View Manager $tag · Windows x64" \
+            --title "Script Console Manager $tag · Windows x64" \
             --notes "Extract the full ZIP, keeping bridge.py and vendor beside the executable. Use a writable directory. Configure profiles in config.toml next to the executable. Older AppData profiles stay untouched and are not imported. Built and tested on Windows Server 2022. SHA-256: ${SHA256#sha256:}."

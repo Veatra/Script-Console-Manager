@@ -1,4 +1,4 @@
-"""bridge.py 1.1.0 | Optional Windows console adapter for Script View Manager.
+"""bridge.py 1.2.1 | Optional Windows console adapter for Script Console Manager.
 
 Run only as a child of the manager. The inherited event is a cooperative
 shutdown request. Keyboard mode is for scripts using msvcrt rather than
@@ -82,7 +82,9 @@ def main():
     path = os.path.abspath(path)
     sys.argv = [path, *args]
     sys.path.insert(0, os.path.dirname(path))
+    # Retain the original marker for existing script integrations.
     os.environ["SCRIPT_VIEW_MANAGER"] = "1"
+    os.environ["SCRIPT_CONSOLE_MANAGER"] = "1"
     threading.Thread(target=wait_for_stop, args=(int(event),), daemon=True).start()
     if mode == "keys":
         enable_keys()

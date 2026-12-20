@@ -1,3 +1,3 @@
-// Script View Manager 1.2.0 | Python taskbar and executable icon
-1 ICON "build/python.ico"
+// Script Console Manager 1.2.1 | Taskbar and executable icon
+1 ICON "assets/console.ico"
 1 24 "tools/common.manifest"

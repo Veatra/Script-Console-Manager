@@ -1,5 +1,5 @@
 @echo off
-rem build.cmd 1.2.0 | Run in a Visual Studio 2022 x64 Native Tools prompt.
+rem build.cmd 1.2.1 | Run in a Visual Studio 2022 x64 Native Tools prompt.
 setlocal
 cd /d "%~dp0"
 if not exist build mkdir build
@@ -8,7 +8,7 @@ set "libs=user32.lib gdi32.lib comdlg32.lib shell32.lib psapi.lib comctl32.lib u
 python -m pip install --no-deps --no-compile --require-hashes --upgrade -r requirements-build.txt --target build\vendor || exit /b 1
 python tools/resources.py || exit /b 1
 rc /nologo /fo build\app.res app.rc || exit /b 1
-cl %flags% src\main.cpp build\app.res /Febuild\ScriptViewManager.exe %libs% /link /MANIFEST:NO /SUBSYSTEM:WINDOWS,6.03 || exit /b 1
+cl %flags% src\main.cpp build\app.res /Febuild\ScriptConsoleManager.exe %libs% /link /MANIFEST:NO /SUBSYSTEM:WINDOWS,6.03 || exit /b 1
 copy /y bridge.py build\bridge.py >nul || exit /b 1
 if /I not "%1"=="test" exit /b 0
 cl %flags% tests\screen.cpp /Febuild\screen.exe || exit /b 1

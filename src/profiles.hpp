@@ -333,7 +333,7 @@ inline bool save(const fs::path &path, vector<Profile> list, bool minimized) {
         if (list.empty())
             root.erase("scripts");
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << "# Script View Manager 1.2.0 | UTF-8. Edit while closed. Use single quotes for "
+        out << "# Script Console Manager 1.2.1 | UTF-8. Edit while closed. Use single quotes for "
                "Windows paths.\n"
                "# Lower startup_order runs first. Ties use tab order. Empty affinity_hex inherits "
                "Windows defaults.\n"

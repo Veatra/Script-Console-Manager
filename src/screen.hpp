@@ -1,4 +1,4 @@
-// Script View Manager 1.2.0 | Streaming terminal subset and bounded history.
+// Script Console Manager 1.2.1 | Streaming terminal subset and bounded history.
 // UTF-8 and control sequences can straddle pipe reads. Never dispatch OSC or
 // interpret child output as markup, window commands or clipboard operations.
 #pragma once

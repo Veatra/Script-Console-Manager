@@ -1,4 +1,4 @@
-// windows.cpp 1.2.0 | Real detached child and profile tests with synthetic data.
+// windows.cpp 1.2.1 | Real detached child and profile tests with synthetic data.
 #include "../src/process.hpp"
 #include <cassert>
 #include <iostream>

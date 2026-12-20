@@ -1,4 +1,4 @@
-// screen.cpp 1.2.0 | Portable regression tests for the terminal model.
+// screen.cpp 1.2.1 | Portable regression tests for the terminal model.
 #include "../src/screen.hpp"
 #include <cassert>
 #include <iostream>

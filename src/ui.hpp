@@ -275,7 +275,7 @@ inline void check(int id, bool on) {
     InvalidateRect(opt(id), nullptr, TRUE);
 }
 inline void warn(HWND w, const wstring &s) {
-    MessageBoxW(w, s.c_str(), L"Script View Manager", MB_ICONWARNING);
+    MessageBoxW(w, s.c_str(), L"Script Console Manager", MB_ICONWARNING);
 }
 inline int editing = -1;
 inline bool running(int index);

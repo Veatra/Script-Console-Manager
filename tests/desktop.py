@@ -1,4 +1,4 @@
-"""desktop.py 1.2.0 | Exercise a clean, disposable Windows CI desktop only.
+"""desktop.py 1.2.1 | Exercise a clean, disposable Windows CI desktop only.
 
 Never replace user settings. Simulate 15 autostart profiles and measure only
 the manager after startup. This is a smoke test, not a Windows 8.1 benchmark.
@@ -98,7 +98,7 @@ for i in range(15):
     profiles.extend(f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in fields.items())
 with config.open("x", encoding="utf-8") as file:
     file.write("\n".join(profiles))
-app = subprocess.Popen([r"build\ScriptViewManager.exe"])
+app = subprocess.Popen([r"build\ScriptConsoleManager.exe"])
 try:
     wait(lambda: user.FindWindowW("SVM.Main", None), "window")
     window = user.FindWindowW("SVM.Main", None)
